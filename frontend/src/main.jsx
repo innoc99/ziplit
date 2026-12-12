@@ -311,7 +311,13 @@ function App() {
   async function extract(members) {
     const source = archive ? listing.path : picked?.target;
     if (!source || job.current) return;
-    const dir = await open({ directory: true, title: t("압축을 풀 위치 선택") });
+    // 최근 항목에서도 원본 경로를 쓰고 드라이브 루트의 구분자를 유지해요.
+    const parent = source.slice(0, Math.max(source.lastIndexOf("/"), source.lastIndexOf("\\")) + 1);
+    const dir = await open({
+      directory: true,
+      defaultPath: parent || undefined,
+      title: t("압축을 풀 위치 선택"),
+    });
     if (dir)
       await work(
         "extract",
