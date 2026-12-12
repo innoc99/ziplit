@@ -1,0 +1,3 @@
+tests/fixtures/** binary
+*.png binary
+*.ico binary

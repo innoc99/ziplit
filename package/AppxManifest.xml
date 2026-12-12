@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+         xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+         xmlns:com="http://schemas.microsoft.com/appx/manifest/com/windows10"
+         xmlns:desktop4="http://schemas.microsoft.com/appx/manifest/desktop/windows10/4"
+         xmlns:desktop5="http://schemas.microsoft.com/appx/manifest/desktop/windows10/5"
+         xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+         IgnorableNamespaces="uap com desktop4 desktop5 rescap">
+  <Identity Name="ZipLit.Desktop" Publisher="CN=ZipLit" Version="0.2.1.0" ProcessorArchitecture="x64" />
+  <Properties>
+    <DisplayName>ZipLit</DisplayName>
+    <PublisherDisplayName>AgentLit</PublisherDisplayName>
+    <Logo>Assets\StoreLogo.png</Logo>
+  </Properties>
+  <Dependencies>
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.22000.0" MaxVersionTested="10.0.26100.0" />
+  </Dependencies>
+  <Resources><Resource Language="ko-KR" /></Resources>
+  <Applications>
+    <Application Id="ZipLit" Executable="ziplit.exe" EntryPoint="Windows.FullTrustApplication">
+      <uap:VisualElements DisplayName="ZipLit" Description="Windows 압축 파일 탐색과 풀기"
+                          BackgroundColor="transparent" Square150x150Logo="Assets\Square150x150Logo.png"
+                          Square44x44Logo="Assets\Square44x44Logo.png" />
+      <Extensions>
+        <uap:Extension Category="windows.fileTypeAssociation">
+          <uap:FileTypeAssociation Name="zip">
+            <uap:SupportedFileTypes>
+              <uap:FileType>.zip</uap:FileType>
+              <uap:FileType>.cbz</uap:FileType>
+              <uap:FileType>.jar</uap:FileType>
+              <uap:FileType>.apk</uap:FileType>
+              <uap:FileType>.epub</uap:FileType>
+              <uap:FileType>.7z</uap:FileType>
+              <uap:FileType>.cb7</uap:FileType>
+              <uap:FileType>.rar</uap:FileType>
+              <uap:FileType>.cbr</uap:FileType>
+              <uap:FileType>.tar</uap:FileType>
+              <uap:FileType>.tgz</uap:FileType>
+              <uap:FileType>.tbz</uap:FileType>
+              <uap:FileType>.tbz2</uap:FileType>
+              <uap:FileType>.txz</uap:FileType>
+              <uap:FileType>.tzst</uap:FileType>
+              <uap:FileType>.gz</uap:FileType>
+              <uap:FileType>.bz2</uap:FileType>
+              <uap:FileType>.xz</uap:FileType>
+              <uap:FileType>.zst</uap:FileType>
+              <uap:FileType>.z</uap:FileType>
+              <uap:FileType>.alz</uap:FileType>
+              <uap:FileType>.egg</uap:FileType>
+              <uap:FileType>.a00</uap:FileType>
+              <uap:FileType>.cab</uap:FileType>
+              <uap:FileType>.arj</uap:FileType>
+              <uap:FileType>.lha</uap:FileType>
+              <uap:FileType>.lzh</uap:FileType>
+            </uap:SupportedFileTypes>
+          </uap:FileTypeAssociation>
+        </uap:Extension>
+        <com:Extension Category="windows.comServer">
+          <com:ComServer>
+            <com:SurrogateServer DisplayName="ZipLit 탐색기 메뉴">
+              <com:Class Id="EAF4BB9A-944D-4992-B18D-C5335EA3C271"
+                         Path="ziplit_shell.dll" ThreadingModel="STA" />
+            </com:SurrogateServer>
+          </com:ComServer>
+        </com:Extension>
+        <desktop4:Extension Category="windows.fileExplorerContextMenus">
+          <desktop4:FileExplorerContextMenus>
+            <desktop5:ItemType Type="*"><desktop5:Verb Id="ZipLitExtract" Clsid="EAF4BB9A-944D-4992-B18D-C5335EA3C271" /></desktop5:ItemType>
+            <desktop5:ItemType Type="Directory"><desktop5:Verb Id="ZipLitExtract" Clsid="EAF4BB9A-944D-4992-B18D-C5335EA3C271" /></desktop5:ItemType>
+          </desktop4:FileExplorerContextMenus>
+        </desktop4:Extension>
+      </Extensions>
+    </Application>
+  </Applications>
+  <Capabilities><rescap:Capability Name="runFullTrust" /></Capabilities>
+</Package>

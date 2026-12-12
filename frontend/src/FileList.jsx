@@ -1,0 +1,219 @@
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { Folder, File, FileText, Image, Sheet, ChevronUp, ChevronDown, FolderUp, LogOut } from "lucide-react";
+
+export const basename = (p) => p.split(/[\\/]/).filter(Boolean).at(-1) || p;
+export const rowId = (r) => r.ordinal ?? r.target;
+export function bytes(n) {
+  if (n == null) return "—";
+  let unit = 0;
+  while (n >= 1024 && unit < 4) {
+    n /= 1024;
+    unit++;
+  }
+  return (
+    n.toLocaleString("ko-KR", { maximumFractionDigits: unit ? 1 : 0 }) +
+    " " +
+    ["B", "KB", "MB", "GB", "TB"][unit]
+  );
+}
+export function fileKind(row) {
+  if (row.directory) return "파일 폴더";
+  const ext = row.name.includes(".") ? row.name.split(".").pop().toUpperCase() : "";
+  if (row.archive) return (ext || "압축") + " 압축 파일";
+  if (row.view === "image") return ext + " 이미지";
+  if (ext === "TXT") return "텍스트 문서";
+  return ext ? ext + " 파일" : "파일";
+}
+export function FileIcon({ row }) {
+  if (row.directory)
+    return <Folder size={19} fill="#ffdb80" stroke="#c39232" />;
+  if (!row.archive) {
+    const extension = row.name.split(".").pop().toLowerCase();
+    if (extension === "csv") return <Sheet size={16} className="sheet-icon" />;
+    if (row.view === "pdf" || extension === "pdf") return <FileText size={16} className="pdf-icon" />;
+    if (row.view === "image") return <Image size={16} className="image-icon" />;
+    return row.view === "text" ? <FileText size={16} /> : <File size={16} />;
+  }
+  return (
+    <span className="zip-icon">
+      {(row.name.split(".").pop() || "ZIP").toUpperCase().slice(0, 3)}
+    </span>
+  );
+}
+export default function FileList({
+  rows: files,
+  parentAction,
+  onUp,
+  selected,
+  select,
+  setSelection,
+  activate,
+  sort,
+  onSort,
+  archive,
+  loading,
+  empty,
+  locationKey,
+}) {
+  const rows = useMemo(() => parentAction
+    ? [{ target: null, name: parentAction === "exit" ? "압축 파일 밖으로" : "상위 폴더", navigation: parentAction }, ...files]
+    : files, [files, parentAction]);
+  const viewport = useRef(null),
+    anchor = useRef();
+  const [cursor, setCursor] = useState();
+  const listId = React.useId();
+  const [top, setTop] = useState(0),
+    [height, setHeight] = useState(500);
+  useEffect(() => {
+    const obs = new ResizeObserver(([e]) => setHeight(e.contentRect.height));
+    obs.observe(viewport.current);
+    return () => obs.disconnect();
+  }, []);
+  useEffect(() => {
+    const restored = rows.findIndex((row) => row.target !== null && selected.has(rowId(row)));
+    viewport.current.scrollTop = restored >= 0 ? Math.max(0, restored * 30 - viewport.current.clientHeight / 2) : 0;
+    anchor.current = restored >= 0 ? rowId(rows[restored]) : undefined;
+    setCursor(anchor.current);
+  }, [locationKey]);
+  const rowHeight = 30,
+    first = Math.max(0, Math.min(rows.length, Math.floor(top / rowHeight) - 5)),
+    end = Math.min(rows.length, Math.ceil((top + height) / rowHeight) + 5);
+  const cursorIndex = useMemo(() => cursor === undefined ? -1 : rows.findIndex((row) => rowId(row) === cursor), [cursor, rows]);
+  const activeIndex = cursorIndex >= 0 ? cursorIndex : 0;
+  function choose(i, e = {}) {
+    if (i < 0 || i >= rows.length) return;
+    const id = rowId(rows[i]);
+    setCursor(id);
+    if (id !== null && e.shiftKey && anchor.current != null) {
+      const a = rows.findIndex((r) => rowId(r) === anchor.current);
+      if (a >= 0) {
+        setSelection(
+          new Set(
+            rows.slice(Math.min(a, i), Math.max(a, i) + 1).map(rowId),
+          ),
+        );
+        return;
+      }
+    }
+    anchor.current = id;
+    select(id, e.ctrlKey || e.metaKey);
+  }
+  function keyboard(e) {
+    if (e.ctrlKey && e.key.toLowerCase() === "a") {
+      e.preventDefault();
+      setSelection(new Set(files.map(rowId)));
+      return;
+    }
+    const i = activeIndex;
+    if (e.key === "Enter" && rows[i]) {
+      e.preventDefault();
+      if (rows[i].navigation) onUp();
+      else activate(rows[i]);
+      return;
+    }
+    let next =
+      e.key === "ArrowDown"
+        ? Math.min(i + 1, rows.length - 1)
+        : e.key === "ArrowUp"
+          ? Math.max(0, i - 1)
+          : e.key === "Home"
+            ? 0
+            : e.key === "End"
+              ? rows.length - 1
+              : null;
+    if (next == null || !rows[next]) return;
+    e.preventDefault();
+    choose(next, e);
+    const y = next * rowHeight,
+      el = viewport.current;
+    if (y < el.scrollTop) el.scrollTop = y;
+    else if (y + rowHeight > el.scrollTop + height)
+      el.scrollTop = y + rowHeight - height;
+  }
+  const columns = [
+    ["name", "이름"],
+    ["kind", "종류"],
+    ["size", "크기"],
+    ...(archive ? [["packed", "압축 크기"]] : []),
+    ["modified", "수정한 날짜"],
+  ];
+  return (
+    <section
+      className={"files " + (archive ? "inside" : "")}
+      aria-label="파일 목록"
+    >
+      <div className="columns">
+        {columns.map(([key, label]) => (
+          <button
+            className={"col-" + key}
+            key={key}
+            onClick={() => onSort(key)}
+          >
+            {label}
+            {sort.key === key && (sort.asc ? <ChevronUp /> : <ChevronDown />)}
+          </button>
+        ))}
+      </div>
+      <div
+        className="viewport"
+        role="listbox"
+        aria-label="파일"
+        aria-multiselectable
+        aria-activedescendant={activeIndex >= first && activeIndex < end ? listId + "-" + activeIndex : undefined}
+        tabIndex={0}
+        ref={viewport}
+        onScroll={(e) => setTop(e.currentTarget.scrollTop)}
+        onKeyDown={keyboard}
+      >
+        <div style={{ height: rows.length * rowHeight, position: "relative" }}>
+          {rows.slice(first, end).map((r, offset) => {
+            const i = first + offset;
+            return (
+              <div
+                key={r.navigation ? "navigation" : "file:" + rowId(r)}
+                role="option"
+                id={listId + "-" + i}
+                data-current={i === activeIndex || undefined}
+                aria-label={r.navigation ? r.name : undefined}
+                title={r.navigation ? r.name : undefined}
+                aria-selected={selected.has(rowId(r))}
+                className={"file-row " + (i % 2 ? "stripe" : "")}
+                style={{ top: i * rowHeight, height: rowHeight }}
+                onClick={(e) => {
+                  viewport.current.focus();
+                  if (r.navigation === "exit") {
+                    if (e.detail < 2) onUp();
+                  } else choose(i, e);
+                }}
+                onDoubleClick={() => {
+                  if (r.navigation === "up") onUp();
+                  else if (!r.navigation) activate(r);
+                }}
+              >
+                {r.navigation ? (
+                  <span className="file-name">
+                    {r.navigation === "exit" ? <LogOut size={18} /> : <><FolderUp size={18} /><span>..</span></>}
+                  </span>
+                ) : <>
+                <span className="file-name" title={r.name}>
+                  <FileIcon row={r} />
+                  <span>{r.name}</span>
+                </span>
+                <span className="col-kind">{fileKind(r)}</span>
+                <span className="col-size">{bytes(r.size)}</span>
+                {archive && (
+                  <span className="col-packed">{bytes(r.packed)}</span>
+                )}
+                <span className="col-modified">{r.modified || "—"}</span>
+                </>}
+              </div>
+            );
+          })}
+        </div>
+        {!files.length && (
+          <p className="empty">{loading ? "목록을 읽는 중…" : empty}</p>
+        )}
+      </div>
+    </section>
+  );
+}

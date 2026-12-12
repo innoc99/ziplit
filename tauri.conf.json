@@ -1,0 +1,34 @@
+{
+  "productName": "ZipLit",
+  "version": "0.2.1",
+  "identifier": "net.agentlit.ziplit",
+  "build": {
+    "frontendDist": "frontend/dist",
+    "beforeBuildCommand": "npm --prefix frontend run build"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "ZipLit",
+        "width": 1080,
+        "height": 660,
+        "minWidth": 550,
+        "minHeight": 380,
+        "decorations": false,
+        "dragDropEnabled": true
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost; img-src 'self' data: blob:; worker-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'"
+    }
+  },
+  "bundle": {
+    "active": false,
+    "publisher": "AgentLit",
+    "copyright": "Copyright (c) 2026 AgentLit",
+    "icon": [
+      "package/Assets/ZipLit.ico"
+    ]
+  }
+}

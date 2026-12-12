@@ -1,0 +1,16 @@
+[package]
+name = "ziplit-shell"
+version = "0.2.1"
+authors = ["AgentLit"]
+license = "MIT"
+edition = "2024"
+
+[lib]
+crate-type = ["cdylib"]
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62.2", features = [
+    "Win32_Foundation", "Win32_System_Com", "Win32_System_LibraryLoader",
+    "Win32_UI_Shell", "Win32_UI_Shell_Common",
+] }
+windows-core = "0.62.2"
