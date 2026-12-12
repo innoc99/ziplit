@@ -150,7 +150,7 @@ async fn browse(
     })
     .await
     .map_err(|e| e.to_string())?
-    .map_err(|e| format!("{e:#}"))
+    .map_err(crate::messages::error)
 }
 
 #[derive(Serialize, Clone)]
@@ -173,7 +173,7 @@ async fn perform_job(
         let state = app.state::<Desktop>();
         let mut job = state.job.lock().unwrap();
         if job.is_some() {
-            return Err("다른 작업이 진행 중이에요.".into());
+            return Err(crate::messages::t("다른 작업이 진행 중이에요.").into());
         }
         *job = Some(cancel.clone());
     }
@@ -219,7 +219,7 @@ async fn perform_job(
     *app.state::<Desktop>().job.lock().unwrap() = None;
     result
         .map_err(|e| e.to_string())?
-        .map_err(|e| format!("{e:#}"))
+        .map_err(crate::messages::error)
 }
 
 #[tauri::command]
@@ -248,6 +248,17 @@ fn drop_opens(path: &Path, home: bool) -> bool {
     }
 }
 
+#[tauri::command]
+fn language_settings() -> (String, String) {
+    (crate::language::preference(), crate::language::current())
+}
+
+#[tauri::command]
+fn set_language(code: String) -> Result<(String, String), String> {
+    crate::language::save(&code)?;
+    Ok(language_settings())
+}
+
 pub fn run(startup: Option<PathBuf>) {
     tauri::Builder::default()
         .setup(|app| {
@@ -262,6 +273,8 @@ pub fn run(startup: Option<PathBuf>) {
         })
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
+            language_settings,
+            set_language,
             build_timestamp,
             initial_path,
             browse,
@@ -282,5 +295,5 @@ pub fn run(startup: Option<PathBuf>) {
             }
         })
         .run(tauri::generate_context!())
-        .expect("ZipLit 창을 열 수 없어요.");
+        .expect(crate::messages::t("ZipLit 창을 열 수 없어요."));
 }

@@ -1,3 +1,4 @@
+import { t } from "./language.js";
 import React, { lazy, Suspense, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { ExternalLink, PanelBottom, X } from "lucide-react";
@@ -67,27 +68,27 @@ export default function Preview({ source, row, onOpen, onExtract, onClose }) {
   }, [source, row, supported]);
 
   return (
-    <aside className="preview" aria-label="파일 미리보기">
+    <aside className="preview" aria-label={t("파일 미리보기")}>
       <div className="preview-head">
-        <PanelBottom size={14} /><span className="dock-label">미리보기</span><strong title={row.name}>{row.name}</strong>
+        <PanelBottom size={14} /><span className="dock-label">{t("미리보기")}</span><strong title={row.name}>{row.name}</strong>
         {row.external ? (
           <Button
             size="icon"
             variant="ghost"
-            aria-label="기본 앱에서 열기"
-            title="기본 앱에서 열기"
+            aria-label={t("기본 앱에서 열기")}
+            title={t("기본 앱에서 열기")}
             onClick={onOpen}
           >
             <ExternalLink />
           </Button>
         ) : (
-          <Button onClick={onExtract}>이 파일만 압축 풀기</Button>
+          <Button onClick={onExtract}>{t("이 파일만 압축 풀기")}</Button>
         )}
         <Button
           size="icon"
           variant="ghost"
-          aria-label="미리보기 닫기"
-          title="미리보기 닫기"
+          aria-label={t("미리보기 닫기")}
+          title={t("미리보기 닫기")}
           onClick={onClose}
         >
           <X />
@@ -98,24 +99,24 @@ export default function Preview({ source, row, onOpen, onExtract, onClose }) {
           {error ||
             (!supported
               ? row.external
-                ? "이 파일은 기본 앱에서 열 수 있어요."
-                : "이 파일은 압축을 푼 뒤 직접 열 수 있어요."
-              : "파일을 읽는 중…")}
+                ? t("이 파일은 기본 앱에서 열 수 있어요.")
+                : t("이 파일은 압축을 푼 뒤 직접 열 수 있어요.")
+              : t("파일을 읽는 중…"))}
         </p>
       ) : row.view === "image" ? (
         <img
           className="preview-image"
           src={result.url}
           alt={row.name}
-          onError={() => setError("이미지를 읽을 수 없어요.")}
+          onError={() => setError(t("이미지를 읽을 수 없어요."))}
         />
       ) : row.view === "text" ? (
         <>
-          {result.truncated && <small>처음 256KB를 표시해요.</small>}
+          {result.truncated && <small>{t("처음 256KB를 표시해요.")}</small>}
           <pre>{result.text}</pre>
         </>
       ) : (
-        <Suspense fallback={<p className="preview-note">PDF를 여는 중…</p>}>
+        <Suspense fallback={<p className="preview-note">{t("PDF를 여는 중…")}</p>}>
           <PdfPage data={result.data} onError={setError} />
         </Suspense>
       )}

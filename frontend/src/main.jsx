@@ -1,3 +1,4 @@
+import { t, items, language, locale, names, preference } from "./language.js";
 import About from "./About.jsx";
 import brandIcon from "../../package/Assets/Square44x44Logo.png";
 import React, { useEffect, useMemo, useRef, useState } from "react";
@@ -35,12 +36,12 @@ import DocumentMenu from "./DocumentMenu.jsx";
 import Preview from "./Preview.jsx";
 import "./style.css";
 
-const places = [
-  ["home", "작업 홈", House],
-  ["downloads", "다운로드", Download],
-  ["documents", "문서", FileText],
-  ["recent", "최근 압축", History],
-  ["favorites", "즐겨찾기", Star],
+const getPlaces = () => [
+  ["home", t("작업 홈"), House],
+  ["downloads", t("다운로드"), Download],
+  ["documents", t("문서"), FileText],
+  ["recent", t("최근 압축"), History],
+  ["favorites", t("즐겨찾기"), Star],
 ];
 const empty = { rows: [], path: "", member: "", archive: false };
 const win = getCurrentWindow();
@@ -55,11 +56,11 @@ function keep(key, data) {
   localStorage.setItem(key, JSON.stringify(data));
   return data;
 }
-function IconButton({ icon: Icon, label, ...props }) {
+function IconButton({ icon: Icon, label, variant = "ghost", ...props }) {
   return (
     <Button
       size="icon"
-      variant="outline"
+      variant={variant}
       aria-label={label}
       title={label}
       {...props}
@@ -70,6 +71,24 @@ function IconButton({ icon: Icon, label, ...props }) {
 }
 
 function App() {
+  const [chosen, setChosen] = useState(preference);
+  const places = getPlaces();
+  const changingLanguage = useRef(false);
+  async function chooseLanguage(code) {
+    if (changingLanguage.current) return;
+    changingLanguage.current = true;
+    try {
+      const selected = await language(code);
+      setChosen(selected);
+      if (collection) setPath(getPlaces().find(([k]) => k === where.place)[1]);
+      setNotice("");
+      setDialog(null);
+    } catch {
+      setError(t("설정 저장 실패"));
+    } finally {
+      changingLanguage.current = false;
+    }
+  }
   const [listing, setListing] = useState(empty),
     [where, setWhere] = useState({ place: "home" }),
     [path, setPath] = useState(""),
@@ -112,18 +131,18 @@ function App() {
           const n =
             typeof left === "number" || typeof right === "number"
               ? (left ?? -1) - (right ?? -1)
-              : String(left ?? "").localeCompare(String(right ?? ""), "ko", {
+              : String(left ?? "").localeCompare(String(right ?? ""), locale, {
                   numeric: true,
                 });
           return sort.asc ? n : -n;
         }),
-    [raw, query, sort],
+    [raw, query, sort, locale],
   );
   const selected = rows.filter((r) => selection.has(rowId(r))),
     picked = selected.length === 1 ? selected[0] : null;
   const archive = listing.archive && !collection;
   const preview = archive && picked?.ordinal != null ? picked : null;
-  const title = archive ? basename(listing.path) : currentLabel || (listing.path && basename(listing.path)) || "작업 홈";
+  const title = archive ? basename(listing.path) : currentLabel || (listing.path && basename(listing.path)) || t("작업 홈");
   useEffect(() => {
     document.title = title + " — ZipLit";
     win.setTitle(document.title).catch(e => setError(String(e)));
@@ -228,10 +247,10 @@ function App() {
       multiple: false,
       filters: [
         {
-          name: "압축 파일",
+          name: t("압축 파일"),
           extensions: await invoke("archive_extensions"),
         },
-        { name: "모든 파일", extensions: ["*"] },
+        { name: t("모든 파일"), extensions: ["*"] },
       ],
     });
     if (p) navigate({ path: p });
@@ -257,13 +276,13 @@ function App() {
           : [target, ...old],
       ),
     );
-    setNotice("즐겨찾기를 변경했어요.");
+    setNotice(t("즐겨찾기를 변경했어요."));
   }
   async function work(kind, source, destination, items) {
     if (!destination || job.current) return;
     job.current = true;
     setBusy(true);
-    setJobLabel(kind === "create" ? "압축 중" : "압축 푸는 중");
+    setJobLabel(kind === "create" ? t("압축 중") : t("압축 푸는 중"));
     setNotice("");
     setError("");
     setProgress({ files: 0, bytes: 0, percent: 0 });
@@ -280,7 +299,7 @@ function App() {
         navigate(where, { refresh: true }),
         new Promise(resolve => setTimeout(resolve, 200)),
       ]);
-      setNotice("100% 완료 · " + result);
+      setNotice(t("100% 완료 · ") + result);
     } catch (e) {
       setError(String(e));
     } finally {
@@ -292,7 +311,7 @@ function App() {
   async function extract(members) {
     const source = archive ? listing.path : picked?.target;
     if (!source || job.current) return;
-    const dir = await open({ directory: true, title: "압축을 풀 위치 선택" });
+    const dir = await open({ directory: true, title: t("압축을 풀 위치 선택") });
     if (dir)
       await work(
         "extract",
@@ -310,14 +329,14 @@ function App() {
     const paths = await open({
       directory,
       multiple: true,
-      title: directory ? "폴더 추가" : "파일 추가",
+      title: directory ? t("폴더 추가") : t("파일 추가"),
     });
     if (paths) setDraft((old) => [...new Set([...old, ...[].concat(paths)])]);
   }
   async function create() {
     const p = await save({
       defaultPath:
-        (basename(draft[0]).replace(/\.[^.]+$/, "") || "새 압축") + ".zip",
+        (basename(draft[0]).replace(/\.[^.]+$/, "") || t("새 압축")) + ".zip",
       filters: [{ name: "ZIP", extensions: ["zip"] }],
     });
     if (p) await work("create", null, p, draft);
@@ -419,7 +438,7 @@ function App() {
     subscribe(listen("archive-progress", (e) => setProgress(e.payload)));
     subscribe(
       listen("job-active", () =>
-        setNotice("작업이 끝나거나 취소된 뒤 창을 닫을 수 있어요."),
+        setNotice(t("작업이 끝나거나 취소된 뒤 창을 닫을 수 있어요.")),
       ),
     );
     subscribe(
@@ -446,28 +465,29 @@ function App() {
     () => rows.reduce((n, r) => n + (r.size || 0), 0),
     [rows],
   );
-  const openFile = { label: "압축 열기…", shortcut: "Ctrl+O", run: report(pickArchive) };
-  const makeZip = { label: "새 압축…", disabled: busy, run: () => newArchive() };
-  const unpack = { label: "압축 풀기…", disabled: !canExtract || busy, run: report(() => extract()) };
-  const findFile = { label: "파일 찾기", shortcut: "Ctrl+F", run: () => search.current?.focus() };
+  const openFile = { label: t("압축 열기…"), shortcut: "Ctrl+O", run: report(pickArchive) };
+  const makeZip = { label: t("새 압축…"), disabled: busy, run: () => newArchive() };
+  const unpack = { label: t("압축 풀기…"), disabled: !canExtract || busy, run: report(() => extract()) };
+  const findFile = { label: t("파일 찾기"), shortcut: "Ctrl+F", run: () => search.current?.focus() };
   const menus = [
-    { key: "f", label: "파일", items: [openFile, makeZip, unpack, null, { label: "창 닫기", shortcut: "Alt+F4", run: report(() => win.close()) }] },
-    { key: "e", label: "편집", items: [
-      { label: "모두 선택", shortcut: "Ctrl+A", run: selectAll }, findFile,
-      { label: "즐겨찾기 전환", disabled: !picked && !listing.path, run: favorite },
+    { key: "f", label: t("파일"), items: [openFile, makeZip, unpack, null, { label: t("창 닫기"), shortcut: "Alt+F4", run: report(() => win.close()) }] },
+    { key: "e", label: t("편집"), items: [
+      { label: t("모두 선택"), shortcut: "Ctrl+A", run: selectAll }, findFile,
+      { label: t("즐겨찾기 전환"), disabled: !picked && !listing.path, run: favorite },
     ] },
-    { key: "v", label: "보기", items: [
+    { key: "v", label: t("보기"), items: [
+      { label: locale === "en" ? "Language…" : t("언어") + " / Language…", disabled: busy, run: () => setDialog("language") }, null,
       ...places.map(([key, label]) => ({ label, run: () => navigate({ place: key }) })), null,
-      { label: "위치 입력", shortcut: "Ctrl+L", run: () => { address.current?.focus(); address.current?.select(); } },
-      { label: "새로 고침", shortcut: "F5", run: () => navigate(where, { refresh: true }) },
+      { label: t("위치 입력"), shortcut: "Ctrl+L", run: () => { address.current?.focus(); address.current?.select(); } },
+      { label: t("새로 고침"), shortcut: "F5", run: () => navigate(where, { refresh: true }) },
     ] },
     {
       key: "h",
-      label: "도움말",
+      label: t("도움말"),
       items: [
-        { label: "ZipLit 사용 방법", run: () => setDialog("help") },
+        { label: t("ZipLit 사용 방법"), run: () => setDialog("help") },
         null,
-        { label: "ZipLit에 대하여", run: () => setDialog("about") },
+        { label: t("ZipLit에 대하여"), run: () => setDialog("about") },
       ],
     },
   ];
@@ -487,9 +507,9 @@ function App() {
           onDoubleClick={(e) => e.stopPropagation()}
         >
           {[
-            [Minus, "최소화", () => win.minimize()],
-            [Square, "최대화 또는 복원", () => win.toggleMaximize()],
-            [X, "닫기", () => win.close()],
+            [Minus, t("최소화"), () => win.minimize()],
+            [Square, t("최대화 또는 복원"), () => win.toggleMaximize()],
+            [X, t("닫기"), () => win.close()],
           ].map(([I, n, f]) => (
             <button key={n} aria-label={n} onClick={report(f)}>
               <I />
@@ -498,12 +518,12 @@ function App() {
         </div>
       </header>
       <DocumentMenu groups={menus} disabled={Boolean(dialog || error)} />
-      <section className="commandbar" aria-label="압축 명령">
-        {[[FolderOpen, "열기", openFile], [ArchiveRestore, "풀기", unpack], [FilePlus2, "새 압축", makeZip]].map(([Icon, label, item]) =>
+      <section className="commandbar" aria-label={t("압축 명령")}>
+        {[[FolderOpen, t("열기"), openFile], [ArchiveRestore, t("풀기"), unpack], [FilePlus2, t("새 압축"), makeZip]].map(([Icon, label, item]) =>
           <Button key={label} variant="ghost" disabled={item.disabled} onClick={item.run} title={item.label}><Icon />{label}</Button>
         )}
         <label className="field search"><Search />
-          <input aria-label="파일 검색" ref={search} placeholder="찾기 (Ctrl+F)" value={query} onChange={e => setQuery(e.target.value)} />
+          <input aria-label={t("파일 검색")} ref={search} placeholder={t("찾기 (Ctrl+F)")} value={query} onChange={e => setQuery(e.target.value)} />
         </label>
       </section>
       <div className="body">
@@ -511,19 +531,19 @@ function App() {
           <div className="pathbar">
             <IconButton
               icon={ChevronLeft}
-              label="뒤로"
+              label={t("뒤로")}
               disabled={nav.current.at < 1}
               onClick={() => back(-1)}
             />
             <IconButton
               icon={ChevronRight}
-              label="앞으로"
+              label={t("앞으로")}
               disabled={nav.current.at >= nav.current.entries.length - 1}
               onClick={() => back(1)}
             />
             <IconButton
               icon={ArrowUp}
-              label="상위 폴더"
+              label={t("상위 폴더")}
               disabled={collection || !(listing.member || listing.parent)}
               onClick={report(up)}
             />
@@ -536,7 +556,7 @@ function App() {
             >
               <Folder />
               <input
-                aria-label="현재 경로"
+                aria-label={t("현재 경로")}
                 ref={address}
                 value={path}
                 onFocus={(e) => e.target.select()}
@@ -575,14 +595,14 @@ function App() {
             }
             empty={
               query
-                ? "검색 결과가 없어요."
+                ? t("검색 결과가 없어요.")
                 : collection
                   ? where.place === "recent"
-                    ? "아직 연 압축 파일이 없어요."
-                    : "등록한 즐겨찾기가 없어요."
+                    ? t("아직 연 압축 파일이 없어요.")
+                    : t("등록한 즐겨찾기가 없어요.")
                   : where.place === "home"
-                    ? "다운로드에 압축 파일이 없어요."
-                    : "표시할 항목이 없어요."
+                    ? t("다운로드에 압축 파일이 없어요.")
+                    : t("표시할 항목이 없어요.")
             }
           />
           {preview && <Preview key={JSON.stringify([listing.path,preview.ordinal])} source={listing.path} row={preview}
@@ -595,65 +615,76 @@ function App() {
       <footer>
         <List />
         {archive && <><span>{listing.path.split(".").pop().toUpperCase()}</span><i /></>}
-        <span>{rows.length.toLocaleString()}개 항목</span>
+        <span>{items(rows.length)}</span>
         <i />
         <span>
-          {selected.length ? selected.length + "개 선택" : "선택 안 함"}
+          {selected.length ? selected.length + t("개 선택") : t("선택 안 함")}
         </span>
         <span className="message" role="status" title={notice}>
           {busy
             ? jobLabel + " · " +
               (progress?.files ?? 0) +
-              "개 · " +
+              t("개 · ") +
               bytes(progress?.bytes ?? 0)
             : notice}
         </span>
         {busy && <>
           <progress aria-label={jobLabel} max={100} value={progress?.percent ?? 0} />
           <span className="percentage">{progress?.percent ?? 0}%</span>
-          <Button disabled={progress?.percent === 100} onClick={report(() => invoke("cancel_job"))}>취소</Button>
+          <Button disabled={progress?.percent === 100} onClick={report(() => invoke("cancel_job"))}>{t("취소")}</Button>
         </>}
         <span className="total">
           <Database />
-          전체 {bytes(total)}
+          {t("전체")} {bytes(total)}
         </span>
       </footer>
       {error && (
-        <Modal title="작업을 마치지 못했어요" onClose={() => setError("")}>
+        <Modal title={t("작업을 마치지 못했어요")} onClose={() => setError("")}>
           <p>{error}</p>
           <Button variant="default" onClick={() => setError("")}>
-            확인
+            {t("확인")}
           </Button>
+        </Modal>
+      )}
+      {dialog === "language" && !error && (
+        <Modal title={t("언어")} onClose={() => setDialog(null)}>
+          <div className="language-list">
+            {Object.entries({auto: t("자동"), ...names}).map(([code, name]) =>
+              <Button key={code} aria-pressed={chosen === code} lang={code === "auto" ? locale : code}
+                onClick={() => chooseLanguage(code)}>
+                {name} {chosen === code && "✓"}
+              </Button>)}
+          </div>
         </Modal>
       )}
       {dialog === "about" && !error && (
         <About onClose={() => setDialog(null)} />
       )}
       {dialog === "help" && !error && (
-        <Modal title="ZipLit 사용 방법" onClose={() => setDialog(null)}>
+        <Modal title={t("ZipLit 사용 방법")} onClose={() => setDialog(null)}>
           <p>
-            압축 파일을 열거나 파일과 폴더를 끌어다 놓아 새 ZIP을 만들어요.
-            목록에서 Ctrl 또는 Shift로 여러 항목을 선택할 수 있어요.
+            {t("압축 파일을 열거나 파일과 폴더를 끌어다 놓아 새 ZIP을 만들어요.")}{" "}
+            {t("목록에서 Ctrl 또는 Shift로 여러 항목을 선택할 수 있어요.")}
           </p>
           <p>
-            파일 검색　Ctrl+F
+            {t("파일 검색")}　Ctrl+F
             <br />
-            압축 열기　Ctrl+O
+            {t("압축 열기")}　Ctrl+O
             <br />
-            상위 폴더　Alt+↑
+            {t("상위 폴더")}　Alt+↑
           </p>
         </Modal>
       )}
       {dialog === "create" && !error && (
-        <Modal title="새 ZIP 만들기" onClose={() => setDialog(null)}>
+        <Modal title={t("새 ZIP 만들기")} onClose={() => setDialog(null)}>
           <div className="draft-actions">
             <Button onClick={report(() => addInputs(false))}>
               <Plus />
-              파일 추가
+              {t("파일 추가")}
             </Button>
             <Button onClick={report(() => addInputs(true))}>
               <Folder />
-              폴더 추가
+              {t("폴더 추가")}
             </Button>
           </div>
           <ul className="draft">
@@ -662,20 +693,21 @@ function App() {
                 <span title={p}>{basename(p)}</span>
                 <IconButton
                   icon={Trash2}
-                  label="목록에서 제거"
+                  variant="outline"
+                  label={t("목록에서 제거")}
                   onClick={() => setDraft((old) => old.filter((x) => x !== p))}
                 />
               </li>
             ))}
           </ul>
           <div className="modal-foot">
-            <span>{draft.length}개 항목</span>
+            <span>{items(draft.length)}</span>
             <Button
               variant="default"
               disabled={!draft.length}
               onClick={report(create)}
             >
-              저장 위치 선택
+              {t("저장 위치 선택")}
             </Button>
           </div>
         </Modal>
@@ -683,4 +715,4 @@ function App() {
     </main>
   );
 }
-createRoot(document.getElementById("root")).render(<App />);
+language().catch(() => { document.documentElement.lang = "en"; }).then(() => createRoot(document.getElementById("root")).render(<App />));

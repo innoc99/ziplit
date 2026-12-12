@@ -1,4 +1,14 @@
 mod appearance;
+// Win32 컨트롤이 참조하는 동안 UTF-16 문자열을 유지한다.
+macro_rules! tw {
+    ($key:literal $(, $suffix:literal)?) => {{
+        static VALUE: std::sync::LazyLock<Vec<u16>> = std::sync::LazyLock::new(|| {
+            let label = crate::messages::t($key);
+            label.encode_utf16().chain(concat!($($suffix)?).encode_utf16()).chain([0]).collect()
+        });
+        VALUE.as_ptr()
+    }};
+}
 mod task_form;
 
 use std::cell::RefCell;
@@ -162,9 +172,9 @@ pub fn run(args: Vec<OsString>) {
             0,
             class.lpszClassName,
             if args.first().is_some_and(|arg| arg == "--create-zip") {
-                w!("ZipLit · ZIP 압축")
+                tw!("ZipLit · ZIP 압축")
             } else if smart {
-                w!("ZipLit · 알아서 풀기")
+                tw!("ZipLit · 알아서 풀기")
             } else {
                 w!("ZipLit")
             },
@@ -185,7 +195,7 @@ pub fn run(args: Vec<OsString>) {
         if owner.is_null() {
             MessageBoxW(
                 null_mut(),
-                w!("ZipLit 창을 만들 수 없어요."),
+                tw!("ZipLit 창을 만들 수 없어요."),
                 w!("ZipLit"),
                 MB_ICONERROR,
             );
@@ -262,24 +272,35 @@ fn apply_startup(owner: HWND, mut args: Vec<OsString>) {
     }
     let paths: Vec<PathBuf> = args.into_iter().map(PathBuf::from).collect();
     if compress && !paths.is_empty() {
-        start_job(owner, "ZIP 압축", true, move |cancel, counts| {
-            let result = archive::create_beside(&paths, &cancel, |count, bytes, percent| {
-                counts.files.store(count, Relaxed);
-                counts.bytes.store(bytes, Relaxed);
-                counts.percent.store(percent, Relaxed);
-            })?;
-            Ok(format!(
-                "파일 {}개를 묶었어요. {}",
-                result.count,
-                result.path.display()
-            ))
-        });
+        start_job(
+            owner,
+            crate::messages::t("ZIP 압축"),
+            true,
+            move |cancel, counts| {
+                let result = archive::create_beside_with_suffix(
+                    &paths,
+                    &cancel,
+                    |count, bytes, percent| {
+                        counts.files.store(count, Relaxed);
+                        counts.bytes.store(bytes, Relaxed);
+                        counts.percent.store(percent, Relaxed);
+                    },
+                    |n| crate::messages::t(" 외 {n}개").replace("{n}", &n.to_string()),
+                )?;
+                Ok(format!(
+                    "{} · {} · {}",
+                    crate::messages::t("압축 완료"),
+                    result.count,
+                    result.path.display()
+                ))
+            },
+        );
         return;
     }
     if smart && !paths.is_empty() {
         start_job(
             owner,
-            "압축을 푸는 중",
+            crate::messages::t("압축을 푸는 중"),
             true,
             move |cancel, counts| {
                 let mut total = 0;
@@ -322,7 +343,8 @@ fn apply_startup(owner: HWND, mut args: Vec<OsString>) {
                     output = Some(result.path);
                 }
                 Ok(format!(
-                    "파일 {total}개를 풀었어요. {}",
+                    "{} · {total} · {}",
+                    crate::messages::t("풀기 완료"),
                     output.context("압축 파일을 선택해 주세요.")?.display()
                 ))
             },
@@ -365,14 +387,22 @@ fn open_place(owner: HWND, place: Place) {
         Place::Downloads => match known_folder(&FOLDERID_Downloads) {
             Some(path) => path,
             None => {
-                text(owner, STATUS, "다운로드 폴더를 찾을 수 없어요.");
+                text(
+                    owner,
+                    STATUS,
+                    crate::messages::t("다운로드 폴더를 찾을 수 없어요."),
+                );
                 return;
             }
         },
         Place::Documents => match known_folder(&FOLDERID_Documents) {
             Some(path) => path,
             None => {
-                text(owner, STATUS, "문서 폴더를 찾을 수 없어요.");
+                text(
+                    owner,
+                    STATUS,
+                    crate::messages::t("문서 폴더를 찾을 수 없어요."),
+                );
                 return;
             }
         },
@@ -391,7 +421,7 @@ unsafe extern "system" fn progress_proc(owner: HWND, msg: u32, wp: WPARAM, lp: L
                 let bar = CreateWindowExW(
                     0,
                     PROGRESS_CLASSW,
-                    w!("압축 풀기"),
+                    tw!("압축 풀기"),
                     WS_CHILD | WS_VISIBLE | PBS_SMOOTH,
                     inset,
                     (area.bottom - height) / 2,
@@ -602,14 +632,14 @@ fn build_controls(owner: HWND) -> bool {
     const BUTTON: u32 = WS_TABSTOP | BS_OWNERDRAW as u32;
     let controls = [
         (BRAND, w!("STATIC"), w!("ZipLit"), SS_CENTERIMAGE),
-        (OPEN, w!("BUTTON"), w!("압축 파일 열기"), BUTTON),
-        (CREATE, w!("BUTTON"), w!("새 압축"), BUTTON),
-        (EXTRACT, w!("BUTTON"), w!("압축 풀기"), BUTTON),
-        (CANCEL, w!("BUTTON"), w!("취소"), BUTTON),
-        (HOME, w!("BUTTON"), w!("작업 홈"), BUTTON),
-        (DOWNLOADS, w!("BUTTON"), w!("다운로드"), BUTTON),
-        (DOCUMENTS, w!("BUTTON"), w!("문서"), BUTTON),
-        (UP, w!("BUTTON"), w!("상위"), BUTTON),
+        (OPEN, w!("BUTTON"), tw!("압축 파일 열기"), BUTTON),
+        (CREATE, w!("BUTTON"), tw!("새 압축"), BUTTON),
+        (EXTRACT, w!("BUTTON"), tw!("압축 풀기"), BUTTON),
+        (CANCEL, w!("BUTTON"), tw!("취소"), BUTTON),
+        (HOME, w!("BUTTON"), tw!("작업 홈"), BUTTON),
+        (DOWNLOADS, w!("BUTTON"), tw!("다운로드"), BUTTON),
+        (DOCUMENTS, w!("BUTTON"), tw!("문서"), BUTTON),
+        (UP, w!("BUTTON"), tw!("상위"), BUTTON),
         (
             ADDRESS,
             w!("EDIT"),
@@ -637,7 +667,7 @@ fn build_controls(owner: HWND) -> bool {
         (
             HINT,
             w!("STATIC"),
-            w!("파일이나 폴더를 끌어다 놓으세요"),
+            tw!("파일이나 폴더를 끌어다 놓으세요"),
             SS_CENTERIMAGE | SS_ENDELLIPSIS,
         ),
         (PROGRESS, PROGRESS_CLASSW, w!(""), PBS_SMOOTH),
@@ -678,7 +708,7 @@ fn build_controls(owner: HWND) -> bool {
             GetDlgItem(owner, SEARCH as i32),
             EM_SETCUEBANNER,
             1,
-            w!("이름 검색") as isize,
+            tw!("이름 검색") as isize,
         );
         let list = GetDlgItem(owner, LIST as i32);
         SendMessageW(list, CCM_SETUNICODEFORMAT, 1, 0);
@@ -689,9 +719,14 @@ fn build_controls(owner: HWND) -> bool {
             (LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER) as isize,
         );
         appearance::attach_list_images(owner, list);
-        for (index, label) in ["이름", "크기", "압축 크기", "수정한 날짜"]
-            .into_iter()
-            .enumerate()
+        for (index, label) in [
+            crate::messages::t("이름"),
+            crate::messages::t("크기"),
+            crate::messages::t("압축 크기"),
+            crate::messages::t("수정한 날짜"),
+        ]
+        .into_iter()
+        .enumerate()
         {
             let mut title = wide(label.as_ref());
             let col = LVCOLUMNW {
@@ -1002,9 +1037,13 @@ fn update_selection(owner: HWND) {
             owner,
             STATUS,
             &if count > 0 {
-                format!("{count}개 선택 · 전체 {total}개")
+                format!(
+                    "{count}{} · {} {total}",
+                    crate::messages::t("개 선택"),
+                    crate::messages::t("전체")
+                )
             } else {
-                format!("{total}개 항목")
+                format!("{total}{}", crate::messages::t("개 항목"))
             },
         );
     }
@@ -1066,7 +1105,7 @@ fn navigate(owner: HWND, path: PathBuf) {
 fn navigate_to(owner: HWND, path: PathBuf, place: Option<Place>) {
     let (send, receive) = channel();
     APP.with_borrow_mut(|app| app.loading = Some(receive));
-    text(owner, STATUS, "목록을 읽는 중…");
+    text(owner, STATUS, crate::messages::t("목록을 읽는 중…"));
     update_controls(owner);
     unsafe { SetTimer(owner, TIMER, 25, None) };
     std::thread::spawn(move || {
@@ -1155,7 +1194,7 @@ fn refresh_inner(owner: HWND) {
     });
     match result {
         Ok(()) => refresh(owner),
-        Err(error) => text(owner, STATUS, &format!("{error:#}")),
+        Err(error) => text(owner, STATUS, &crate::messages::error(error)),
     }
 }
 
@@ -1192,7 +1231,7 @@ fn command(owner: HWND, id: usize) {
             APP.with_borrow(|app| app.operation.as_ref().map(|job| Arc::clone(&job.cancel)));
         if let Some(cancel) = cancel {
             cancel.store(true, Relaxed);
-            text(owner, STATUS, "취소하는 중…");
+            text(owner, STATUS, crate::messages::t("취소하는 중…"));
         }
         return;
     }
@@ -1254,7 +1293,7 @@ fn command(owner: HWND, id: usize) {
                 let folder = output.destination;
                 start_job(
                     owner,
-                    "압축을 푸는 중",
+                    crate::messages::t("압축을 푸는 중"),
                     false,
                     move |cancel, counts| {
                         let result = archive::extract_with_progress(
@@ -1269,7 +1308,8 @@ fn command(owner: HWND, id: usize) {
                             },
                         )?;
                         Ok(format!(
-                            "파일 {}개를 풀었어요. {}",
+                            "{} · {} · {}",
+                            crate::messages::t("풀기 완료"),
                             result.count,
                             result.path.display()
                         ))
@@ -1298,7 +1338,7 @@ fn create_archive(owner: HWND, paths: Vec<PathBuf>) {
     let mut name = paths
         .first()
         .and_then(|path| path.file_name())
-        .unwrap_or("새 압축".as_ref())
+        .unwrap_or(crate::messages::t("새 압축").as_ref())
         .to_os_string();
     name.push(".zip");
     if let Some(output) = task_form::ask(
@@ -1311,7 +1351,7 @@ fn create_archive(owner: HWND, paths: Vec<PathBuf>) {
     ) {
         start_job(
             owner,
-            "ZIP을 만드는 중",
+            crate::messages::t("ZIP을 만드는 중"),
             false,
             move |cancel, counts| {
                 let result = archive::create_with_progress(
@@ -1326,7 +1366,8 @@ fn create_archive(owner: HWND, paths: Vec<PathBuf>) {
                     },
                 )?;
                 Ok(format!(
-                    "파일 {}개를 묶었어요. {}",
+                    "{} · {} · {}",
+                    crate::messages::t("압축 완료"),
                     result.count,
                     result.path.display()
                 ))
@@ -1388,7 +1429,7 @@ fn tick(owner: HWND) {
             refresh(owner);
         }
         Some(Err(error)) => {
-            text(owner, STATUS, &format!("{error:#}"));
+            text(owner, STATUS, &crate::messages::error(error));
             update_controls(owner);
         }
         None => {}
@@ -1426,7 +1467,7 @@ fn tick(owner: HWND) {
             return;
         }
         let failed = result.is_err() && !cancelled;
-        let message = result.unwrap_or_else(|error| format!("{error:#}"));
+        let message = result.unwrap_or_else(crate::messages::error);
         if compact {
             unsafe {
                 KillTimer(owner, TIMER);
@@ -1435,7 +1476,7 @@ fn tick(owner: HWND) {
                     MessageBoxW(
                         owner,
                         wide(message.as_ref()).as_ptr(),
-                        w!("ZipLit 작업 오류"),
+                        tw!("ZipLit 작업 오류"),
                         MB_OK | MB_ICONERROR,
                     );
                 }
@@ -1450,7 +1491,7 @@ fn tick(owner: HWND) {
                 MessageBoxW(
                     owner,
                     wide(message.as_ref()).as_ptr(),
-                    w!("ZipLit 작업 오류"),
+                    tw!("ZipLit 작업 오류"),
                     MB_OK | MB_ICONERROR,
                 );
             }
@@ -1477,14 +1518,14 @@ fn tick(owner: HWND) {
             }
         }
         let caption = if cancelling {
-            "취소하는 중"
+            crate::messages::t("취소하는 중")
         } else {
-            "작업 중"
+            crate::messages::t("작업 중")
         };
         text(
             owner,
             STATUS,
-            &format!("{caption} · 파일 {count}개 · {}", size_label(bytes)),
+            &format!("{caption} · {count} · {}", size_label(bytes)),
         );
     }
     if !busy() {
@@ -1556,9 +1597,13 @@ fn file_dialog(owner: HWND) -> Option<PathBuf> {
         .map(|ext| format!("*.{ext}"))
         .collect::<Vec<_>>()
         .join(";");
-    let filter: Vec<u16> = format!("압축 파일\0{patterns}\0모든 파일\0*.*\0\0")
-        .encode_utf16()
-        .collect();
+    let filter: Vec<u16> = format!(
+        "{}\0{patterns}\0{}\0*.*\0\0",
+        crate::messages::t("압축 파일"),
+        crate::messages::t("모든 파일")
+    )
+    .encode_utf16()
+    .collect();
     let mut config = OPENFILENAMEW {
         lStructSize: size_of::<OPENFILENAMEW>() as u32,
         hwndOwner: owner,
@@ -1579,7 +1624,7 @@ fn file_dialog(owner: HWND) -> Option<PathBuf> {
 fn folder_dialog(owner: HWND) -> Option<PathBuf> {
     let info = BROWSEINFOW {
         hwndOwner: owner,
-        lpszTitle: w!("압축을 풀 폴더를 고르세요."),
+        lpszTitle: tw!("압축을 풀 폴더를 고르세요."),
         ulFlags: BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE,
         ..Default::default()
     };

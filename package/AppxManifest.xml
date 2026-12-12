@@ -6,7 +6,7 @@
          xmlns:desktop5="http://schemas.microsoft.com/appx/manifest/desktop/windows10/5"
          xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
          IgnorableNamespaces="uap com desktop4 desktop5 rescap">
-  <Identity Name="ZipLit.Desktop" Publisher="CN=ZipLit" Version="0.2.1.0" ProcessorArchitecture="x64" />
+  <Identity Name="ZipLit.Desktop" Publisher="CN=ZipLit" Version="0.2.2.0" ProcessorArchitecture="x64" />
   <Properties>
     <DisplayName>ZipLit</DisplayName>
     <PublisherDisplayName>AgentLit</PublisherDisplayName>
@@ -15,10 +15,10 @@
   <Dependencies>
     <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.22000.0" MaxVersionTested="10.0.26100.0" />
   </Dependencies>
-  <Resources><Resource Language="ko-KR" /></Resources>
+  <Resources><Resource Language="en-US" /><Resource Language="ko-KR" /><Resource Language="ja-JP" /><Resource Language="zh-CN" /><Resource Language="zh-TW" /></Resources>
   <Applications>
     <Application Id="ZipLit" Executable="ziplit.exe" EntryPoint="Windows.FullTrustApplication">
-      <uap:VisualElements DisplayName="ZipLit" Description="Windows 압축 파일 탐색과 풀기"
+      <uap:VisualElements DisplayName="ZipLit" Description="ZipLit"
                           BackgroundColor="transparent" Square150x150Logo="Assets\Square150x150Logo.png"
                           Square44x44Logo="Assets\Square44x44Logo.png" />
       <Extensions>
@@ -57,7 +57,7 @@
         </uap:Extension>
         <com:Extension Category="windows.comServer">
           <com:ComServer>
-            <com:SurrogateServer DisplayName="ZipLit 탐색기 메뉴">
+            <com:SurrogateServer DisplayName="ZipLit">
               <com:Class Id="EAF4BB9A-944D-4992-B18D-C5335EA3C271"
                          Path="ziplit_shell.dll" ThreadingModel="STA" />
             </com:SurrogateServer>

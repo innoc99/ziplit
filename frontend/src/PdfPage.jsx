@@ -1,3 +1,4 @@
+import { t } from "./language.js";
 import React, { useEffect, useRef, useState } from "react";
 import { getDocument, GlobalWorkerOptions } from "pdfjs-dist";
 import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
@@ -32,7 +33,7 @@ export default function PdfPage({ data, onError }) {
       })
       .catch(() => {
         if (active)
-          onError("PDF를 열 수 없어요. 암호 또는 파일 상태를 확인해 주세요.");
+          onError(t("PDF를 열 수 없어요. 암호 또는 파일 상태를 확인해 주세요."));
       });
     return () => {
       active = false;
@@ -70,7 +71,7 @@ export default function PdfPage({ data, onError }) {
       });
       await render.promise;
     })().catch(() => {
-      if (active) onError("이 PDF 페이지를 표시할 수 없어요.");
+      if (active) onError(t("이 PDF 페이지를 표시할 수 없어요."));
     });
     return () => {
       active = false;
@@ -84,7 +85,7 @@ export default function PdfPage({ data, onError }) {
           <Button
             variant="ghost"
             size="icon"
-            aria-label="이전 페이지"
+            aria-label={t("이전 페이지")}
             disabled={page === 1}
             onClick={() => setPage(page - 1)}
           >
@@ -96,7 +97,7 @@ export default function PdfPage({ data, onError }) {
           <Button
             variant="ghost"
             size="icon"
-            aria-label="다음 페이지"
+            aria-label={t("다음 페이지")}
             disabled={page === doc.numPages}
             onClick={() => setPage(page + 1)}
           >
@@ -105,7 +106,7 @@ export default function PdfPage({ data, onError }) {
         </div>
       )}
       <div className="pdf-page" ref={viewport}>
-        <canvas ref={canvas} aria-label={page + "페이지"} />
+        <canvas ref={canvas} aria-label={t("{n}페이지").replace("{n}", page)} />
       </div>
     </>
   );

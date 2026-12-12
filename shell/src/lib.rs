@@ -2,6 +2,8 @@
 
 #[path = "../../src/format_name.rs"]
 mod format_name;
+#[path = "../../src/language.rs"]
+mod language;
 
 use format_name::format;
 use std::ffi::{OsString, c_void};
@@ -24,7 +26,7 @@ use windows::Win32::UI::Shell::{
     IExplorerCommand_Impl, IShellItemArray, SHStrDupW, SIGDN_FILESYSPATH,
 };
 use windows::core::{
-    BOOL, Error, GUID, HRESULT, IUnknown, Interface, PCWSTR, PWSTR, Ref, Result, implement, w,
+    BOOL, Error, GUID, HRESULT, IUnknown, Interface, PCWSTR, PWSTR, Ref, Result, implement,
 };
 
 const CLSID: GUID = GUID::from_u128(0xeaf4bb9a_944d_4992_b18d_c5335ea3c271);
@@ -47,10 +49,10 @@ impl Action {
             },
         )
     }
-    fn title(self) -> PCWSTR {
+    fn title(self) -> &'static str {
         match self {
-            Self::Extract => w!("알아서 풀기"),
-            Self::Compress => w!("ZipLit으로 ZIP으로 압축하기"),
+            Self::Extract => "알아서 풀기",
+            Self::Compress => "ZipLit으로 ZIP으로 압축하기",
         }
     }
     fn argument(self) -> &'static str {
@@ -97,7 +99,11 @@ impl IExplorerCommand_Impl for ArchiveCommand_Impl {
         let action = selection(items)
             .ok()
             .and_then(|paths| Action::for_paths(&paths));
-        unsafe { SHStrDupW(action.map_or(w!("ZipLit"), Action::title)) }
+        const DEFAULT: &str = "ZipLit";
+        let label =
+            language::translate(&language::current(), action.map_or(DEFAULT, Action::title));
+        let wide: Vec<_> = label.encode_utf16().chain([0]).collect();
+        unsafe { SHStrDupW(PCWSTR(wide.as_ptr())) }
     }
 
     fn GetIcon(&self, _: Ref<IShellItemArray>) -> Result<PWSTR> {

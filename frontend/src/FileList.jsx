@@ -1,3 +1,4 @@
+import { t, locale } from "./language.js";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Folder, File, FileText, Image, Sheet, ChevronUp, ChevronDown, FolderUp, LogOut } from "lucide-react";
 
@@ -11,18 +12,18 @@ export function bytes(n) {
     unit++;
   }
   return (
-    n.toLocaleString("ko-KR", { maximumFractionDigits: unit ? 1 : 0 }) +
+    n.toLocaleString(locale, { maximumFractionDigits: unit ? 1 : 0 }) +
     " " +
     ["B", "KB", "MB", "GB", "TB"][unit]
   );
 }
 export function fileKind(row) {
-  if (row.directory) return "파일 폴더";
+  if (row.directory) return t("파일 폴더");
   const ext = row.name.includes(".") ? row.name.split(".").pop().toUpperCase() : "";
-  if (row.archive) return (ext || "압축") + " 압축 파일";
-  if (row.view === "image") return ext + " 이미지";
-  if (ext === "TXT") return "텍스트 문서";
-  return ext ? ext + " 파일" : "파일";
+  if (row.archive) return (ext || t("압축")) + t(" 압축 파일");
+  if (row.view === "image") return ext + t(" 이미지");
+  if (ext === "TXT") return t("텍스트 문서");
+  return ext ? ext + t(" 파일") : t("파일");
 }
 export function FileIcon({ row }) {
   if (row.directory)
@@ -56,7 +57,7 @@ export default function FileList({
   locationKey,
 }) {
   const rows = useMemo(() => parentAction
-    ? [{ target: null, name: parentAction === "exit" ? "압축 파일 밖으로" : "상위 폴더", navigation: parentAction }, ...files]
+    ? [{ target: null, name: parentAction === "exit" ? t("압축 파일 밖으로") : t("상위 폴더"), navigation: parentAction }, ...files]
     : files, [files, parentAction]);
   const viewport = useRef(null),
     anchor = useRef();
@@ -131,16 +132,16 @@ export default function FileList({
       el.scrollTop = y + rowHeight - height;
   }
   const columns = [
-    ["name", "이름"],
-    ["kind", "종류"],
-    ["size", "크기"],
-    ...(archive ? [["packed", "압축 크기"]] : []),
-    ["modified", "수정한 날짜"],
+    ["name", t("이름")],
+    ["kind", t("종류")],
+    ["size", t("크기")],
+    ...(archive ? [["packed", t("압축 크기")]] : []),
+    ["modified", t("수정한 날짜")],
   ];
   return (
     <section
       className={"files " + (archive ? "inside" : "")}
-      aria-label="파일 목록"
+      aria-label={t("파일 목록")}
     >
       <div className="columns">
         {columns.map(([key, label]) => (
@@ -157,7 +158,7 @@ export default function FileList({
       <div
         className="viewport"
         role="listbox"
-        aria-label="파일"
+        aria-label={t("파일")}
         aria-multiselectable
         aria-activedescendant={activeIndex >= first && activeIndex < end ? listId + "-" + activeIndex : undefined}
         tabIndex={0}
@@ -211,7 +212,7 @@ export default function FileList({
           })}
         </div>
         {!files.length && (
-          <p className="empty">{loading ? "목록을 읽는 중…" : empty}</p>
+          <p className="empty">{loading ? t("목록을 읽는 중…") : empty}</p>
         )}
       </div>
     </section>

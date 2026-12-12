@@ -3,6 +3,10 @@
 #[cfg(windows)]
 mod app;
 #[cfg(windows)]
+use ziplit::language;
+#[cfg(windows)]
+mod messages;
+#[cfg(windows)]
 mod desktop;
 
 fn main() {

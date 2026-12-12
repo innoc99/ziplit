@@ -153,6 +153,32 @@ fn explorer_compresses_mixed_inputs_beside_first_and_preserves_existing_zip() ->
 }
 
 #[test]
+fn localized_archive_suffix_preserves_source_name() -> Result<()> {
+    let dir = tempdir()?;
+    let paths = [
+        file(dir.path(), "여행.txt", b"a")?,
+        file(dir.path(), "자료.txt", b"b")?,
+    ];
+    let result = archive::create_beside_with_suffix(
+        &paths,
+        &AtomicBool::new(false),
+        |_, _, _| {},
+        |n| format!(" and {n} more"),
+    )?;
+    assert_eq!(result.path, dir.path().join("여행 and 1 more.zip"));
+    assert!(
+        archive::create_beside_with_suffix(
+            &paths,
+            &AtomicBool::new(false),
+            |_, _, _| {},
+            |_| "/../x".into()
+        )
+        .is_err()
+    );
+    Ok(())
+}
+
+#[test]
 fn unzip_selected_folder_keeps_names_and_sizes() -> Result<()> {
     let root = tempdir()?;
     let source = file(root.path(), "사진/첫 장.txt", b"first")?;

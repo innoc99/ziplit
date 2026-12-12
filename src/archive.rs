@@ -591,7 +591,15 @@ pub fn extract_with_progress(
             let stem = if checked_relative(set.stem()).is_ok() {
                 set.stem()
             } else {
-                "압축 파일"
+                #[cfg(windows)]
+                let fallback = crate::language::translate(&crate::language::current(), "압축 파일");
+                #[cfg(not(windows))]
+                let fallback = "Archive";
+                if !fallback.contains(['/', '\\']) && checked_relative(fallback).is_ok() {
+                    fallback
+                } else {
+                    "ZipLit"
+                }
             };
             reserve_directory(&base, stem.as_ref(), 1, cancel)?
         }
@@ -854,6 +862,15 @@ pub fn create_beside(
     cancel: &AtomicBool,
     notify: impl FnMut(usize, u64, u8),
 ) -> Result<Summary> {
+    create_beside_with_suffix(sources, cancel, notify, |n| format!(" 외 {n}개"))
+}
+
+pub fn create_beside_with_suffix(
+    sources: &[PathBuf],
+    cancel: &AtomicBool,
+    notify: impl FnMut(usize, u64, u8),
+    suffix: impl FnOnce(usize) -> String,
+) -> Result<Summary> {
     let first = sources
         .first()
         .context("압축할 파일이나 폴더를 선택해 주세요.")?;
@@ -867,7 +884,12 @@ pub fn create_beside(
     };
     let mut name = name.context("압축 파일 이름을 정할 수 없어요.")?.to_owned();
     if sources.len() > 1 {
-        name.push(format!(" 외 {}개", sources.len() - 1));
+        let extra = suffix(sources.len() - 1);
+        ensure!(
+            !extra.contains(['/', '\\', ':', '\0']),
+            "압축 파일 이름을 정할 수 없어요."
+        );
+        name.push(extra);
     }
     name.push(".zip");
     create_zip(

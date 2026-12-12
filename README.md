@@ -5,9 +5,19 @@
 <p align="center"><strong>Browse archives, extract just what you need, and create ZIPs on Windows 11.</strong></p>
 <p align="center">English · <a href="./README.ko.md">한국어</a></p>
 
-ZipLit is a local archive manager by AgentLit. Find a file inside a ZIP, preview it, and extract it without unpacking the whole archive. For everyday use, Smart Extract keeps loose files together and avoids unnecessary nested folders. No ads or update checks at startup.
+![ZipLit previewing a panoramic image below the file list in a Jeju travel archive](./docs/screenshots/en-preview.png)
 
-**Windows 11 x64 · Korean interface · [Build from source](#build-from-source) · [MIT](./LICENSE)**
+## Why ZipLit?
+
+- **Find the right file before extracting.** Need one photo from a whole trip? Preview images, PDFs, and text inside a ZIP, then extract just the files you want.
+- **Keep Downloads tidy.** Smart Extract in File Explorer groups loose files into one folder and skips the extra wrapper when there’s already a single folder. If the folder name is taken, ZipLit adds a number.
+- **Get straight to work.** Built by AgentLit, ZipLit processes files on your PC with no ads and no update checks at startup.
+
+**Windows 11 x64 · 5 languages · [Build from source](#build-from-source) · [MIT](./LICENSE)**
+
+## Language
+
+ZipLit follows the Windows display language and supports English, Korean, Japanese, Simplified Chinese, and Traditional Chinese. Other languages fall back to English. Choose **View → Language…** to override the default or select **System default** to follow Windows again. The next File Explorer context menu and compression or extraction window use the same setting.
 
 ## Quick start
 
@@ -15,12 +25,20 @@ ZipLit is a local archive manager by AgentLit. Find a file inside a ZIP, preview
 | --- | --- |
 | Open an archive | Press **Ctrl+O** and choose a file. |
 | Find a file | Press **Ctrl+F** to search the current list. Select a supported image, text file, or PDF to preview it. |
-| Extract a selection | Select entries with **Ctrl** or **Shift**, then choose **풀기** (Extract). |
-| Create a ZIP | Choose **새 압축** (New archive) and add files or folders. |
+| Extract a selection | Select entries with **Ctrl** or **Shift**, then choose **Extract**. |
+| Create a ZIP | Choose **New ZIP** and add files or folders. |
+
+### Create a ZIP
+
+<p align="center"><img src="./docs/screenshots/en-create.png" width="490" alt="Four files ready to add to a new ZIP"></p>
+
+Review the files and choose **Choose save location**. Track progress or cancel the job in the status bar at the bottom of the window.
+
+![Status bar with file count, bytes processed, progress, and a Cancel button](./docs/screenshots/en-progress.png)
 
 ## Smart Extract in File Explorer
 
-After [registering the package](#file-explorer-setup), right-click a supported archive and choose **알아서 풀기** (Smart Extract). Here’s where the contents of `Trip.zip` land, next to the archive.
+After [registering the package](#file-explorer-setup), right-click a supported archive and choose **Smart Extract**. Here’s where the contents of `Trip.zip` land, next to the archive.
 
 | Inside `Trip.zip` | Result |
 | --- | --- |
@@ -28,7 +46,7 @@ After [registering the package](#file-explorer-setup), right-click a supported a
 | The same folder, but `Photos/` already exists | `Photos (2)/`, leaving the original intact |
 | Two files, `map.pdf` and `notes.txt` | `Trip/map.pdf` and `Trip/notes.txt` |
 
-If the selection includes a regular file or folder, Explorer offers **ZipLit으로 ZIP으로 압축하기** (Create ZIP with ZipLit). The ZIP appears beside the first selected item. A number is added if the name is taken.
+If the selection includes a regular file or folder, Explorer offers **Create ZIP with ZipLit**. The ZIP appears beside the first selected item. A number is added if the name is taken.
 
 ## Formats
 
@@ -70,8 +88,12 @@ The output at `target/windows-package/ZipLit-x64.msix` is unsigned. For distribu
 Add-AppxPackage -Register (Resolve-Path .\target\windows-package\layout\AppxManifest.xml).Path
 ```
 
+## Contribute a translation
+
+Edit the [shared translations](./locales.json). To add a language, copy the English object under a new language tag. Translate the values, keeping the Korean keys and any leading or trailing spaces intact. Set `_name` to the native language name and `_windows` to space-separated lowercase hexadecimal Windows language IDs. Four-digit IDs take precedence over two-digit primary IDs. Run the tests and build above, then check the language in the View menu.
+
 ## Feedback and license
 
-[Report a problem](https://github.com/innoc99/ziplit/issues) with the archive format, steps to reproduce, and version from **도움말 → ZipLit에 대하여** (Help → About ZipLit). Please use synthetic examples and omit private files and paths.
+[Report a problem](https://github.com/innoc99/ziplit/issues) with the archive format, steps to reproduce, and version from **Help → About ZipLit**. Please use synthetic examples and omit private files and paths.
 
 ZipLit is released under the [MIT License](./LICENSE). Third-party components retain their own licenses, including [shadcn/ui](./frontend/src/components/ui/LICENSE.md).

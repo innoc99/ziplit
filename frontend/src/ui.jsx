@@ -1,3 +1,4 @@
+import { t } from "./language.js";
 import React from "react";
 import { Button as ShadcnButton } from "./components/ui/button";
 import * as Dialog from "@radix-ui/react-dialog";
@@ -34,7 +35,7 @@ export function Modal({ title, children, onClose }) {
           <header>
             <Dialog.Title>{title}</Dialog.Title>
             <Dialog.Close asChild>
-              <Button size="icon" variant="ghost" aria-label="닫기">
+              <Button size="icon" variant="ghost" aria-label={t("닫기")}>
                 <X />
               </Button>
             </Dialog.Close>

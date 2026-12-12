@@ -69,9 +69,10 @@ svg {
 .menubar { background: var(--chrome); border-bottom: 1px solid var(--line); padding-left: 3px; }
 .menubar button { padding: 2px 9px; background: transparent; border: 0; }
 .menubar button:is(:hover,[data-state=open]) { background: var(--selection); }
-.commandbar { gap: 6px; padding: 0 10px; border-bottom: 1px solid var(--line); background: #f5f6f5; }
-.commandbar .button { height: 29px; }
-.commandbar .button:nth-child(3) { border-left: 1px solid var(--line); margin-left: 4px; }
+.commandbar { gap: 4px; padding: 0 6px; border-bottom: 1px solid var(--line); background: #f5f6f5; }
+.commandbar .button.normal { height: 30px; padding: 0 9px; gap: 6px; border: 0; }
+.commandbar .button:nth-child(3) { position: relative; margin-left: 9px; }
+.commandbar .button:nth-child(3)::before { content: ""; position: absolute; left: -7px; top: 6px; height: 18px; width: 1px; background: var(--line); }
 
 .button {
   border: 1px solid transparent;
@@ -118,11 +119,15 @@ article { flex: 1; }
 .field:focus-within { background: #e2f1fc; }
 .field input { width: 100%; min-width: 0; background: transparent; border: 0; }
 .field input::placeholder { color: var(--muted); }
-.field.path { flex: 1; margin-left: 5px; border-left: 1px solid var(--line); }
+.field.path { position: relative; flex: 1; margin-left: 8px; gap: 5px; }
+.field.path::before { content: ""; position: absolute; left: -5px; top: 4px; height: 18px; width: 1px; background: var(--line); }
 .field.path svg { fill: #f3c667; stroke: #aa7d36; }
 .field.search { width: clamp(110px,18vw,220px); margin-left: auto; }
-.pathbar .button.icon { width: 27px; height: 27px; border: 0; background: transparent; box-shadow: none; }
-.pathbar .button.icon:hover { background: #e3e7e5; }
+.pathbar .button.icon { width: 28px; height: 26px; border: 0; border-radius: 4px; }
+.pathbar .button.icon svg { width: 16px; height: 16px; }
+:is(.commandbar, .pathbar) .button:enabled:hover { background: #e3e8eb; }
+:is(.commandbar, .pathbar) .button:enabled:active { background: #d2dde4; }
+:is(.commandbar, .pathbar) .button:disabled { opacity: .4; }
 
 .files {
   flex: 1;
@@ -395,3 +400,6 @@ footer .button.normal { min-height:21px; height:21px; }
   .columns .col-kind, .file-row .col-kind { display:none; }
   footer:has(progress) .total { display:none; }
 }
+.language-list { display:grid; gap:4px; }
+.language-list .button { justify-content:space-between; }
+.language-list [aria-pressed="true"] { background:var(--selection); }

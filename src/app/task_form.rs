@@ -113,13 +113,13 @@ fn set_value(dialog: HWND, id: usize, value: &std::ffi::OsStr) {
 
 fn source_status(dialog: HWND, paths: &[PathBuf]) {
     let label = match paths {
-        [] => "선택한 파일 없음".to_owned(),
+        [] => crate::messages::t("선택한 파일 없음").to_owned(),
         [path] => path
             .file_name()
             .unwrap_or(path.as_os_str())
             .to_string_lossy()
             .into_owned(),
-        paths => format!("원본 {}개 선택", paths.len()),
+        paths => format!("{}{}", paths.len(), crate::messages::t("개 선택")),
     };
     text(dialog, SOURCES, &label);
 }
@@ -127,13 +127,21 @@ fn source_status(dialog: HWND, paths: &[PathBuf]) {
 fn submit(dialog: HWND, form: &mut Form) {
     let path = PathBuf::from(read_text(unsafe { GetDlgItem(dialog, PATH as i32) }));
     if !path.is_dir() {
-        text(dialog, ERROR, "저장할 폴더를 확인해 주세요.");
+        text(
+            dialog,
+            ERROR,
+            crate::messages::t("저장할 폴더를 확인해 주세요."),
+        );
         return;
     }
     let (destination, paths) = match &mut form.request {
         Request::Create { paths, .. } => {
             if paths.is_empty() {
-                text(dialog, ERROR, "압축할 파일이나 폴더를 추가해 주세요.");
+                text(
+                    dialog,
+                    ERROR,
+                    crate::messages::t("압축할 파일이나 폴더를 추가해 주세요."),
+                );
                 return;
             }
             let value = read_text(unsafe { GetDlgItem(dialog, NAME as i32) });
@@ -145,7 +153,11 @@ fn submit(dialog: HWND, form: &mut Form) {
                     .chars()
                     .any(|c| c.is_control() || "\\/:*?\"<>|".contains(c))
             {
-                text(dialog, ERROR, "ZIP에 사용할 파일 이름을 입력해 주세요.");
+                text(
+                    dialog,
+                    ERROR,
+                    crate::messages::t("ZIP에 사용할 파일 이름을 입력해 주세요."),
+                );
                 return;
             }
             let mut destination = path.join(value);
@@ -165,9 +177,9 @@ fn submit(dialog: HWND, form: &mut Form) {
 fn build(dialog: HWND, request: &Request) -> bool {
     let create = matches!(request, Request::Create { .. });
     let (title, action) = if create {
-        ("새 압축", w!("압축하기"))
+        (crate::messages::t("새 압축"), tw!("압축하기"))
     } else {
-        ("압축 풀기", w!("풀기"))
+        (crate::messages::t("압축 풀기"), tw!("풀기"))
     };
     let parent = unsafe { GetWindow(dialog, GW_OWNER) };
     let font = unsafe { SendMessageW(GetDlgItem(parent, OPEN as i32), WM_GETFONT, 0, 0) };
@@ -229,10 +241,19 @@ fn build(dialog: HWND, request: &Request) -> bool {
     let press = WS_TABSTOP | BS_PUSHBUTTON as u32;
     let headline = match request {
         Request::Create { paths, name, .. } => {
-            if !child(0, label, w!("파일 이름"), 16, 15, 420, 20, 0)
+            if !child(0, label, tw!("파일 이름"), 16, 15, 420, 20, 0)
                 || !child(NAME, edit, w!(""), 16, 37, 426, 28, entry)
-                || !child(ADD_FILES, button, w!("파일 추가"), 16, 135, 82, 28, press)
-                || !child(ADD_FOLDER, button, w!("폴더 추가"), 106, 135, 82, 28, press)
+                || !child(ADD_FILES, button, tw!("파일 추가"), 16, 135, 82, 28, press)
+                || !child(
+                    ADD_FOLDER,
+                    button,
+                    tw!("폴더 추가"),
+                    106,
+                    135,
+                    82,
+                    28,
+                    press,
+                )
                 || !child(
                     SOURCES,
                     label,
@@ -248,7 +269,7 @@ fn build(dialog: HWND, request: &Request) -> bool {
             }
             set_value(dialog, NAME, name);
             source_status(dialog, paths);
-            (w!("저장 위치"), 78)
+            (tw!("저장 위치"), 78)
         }
         Request::Extract { archive, count, .. } => {
             if !child(
@@ -263,7 +284,7 @@ fn build(dialog: HWND, request: &Request) -> bool {
             ) || !child(
                 0,
                 label,
-                w!("같은 이름의 폴더가 있으면 (2), (3)을 붙여요."),
+                tw!("같은 이름의 폴더가 있으면 (2), (3)을 붙여요."),
                 16,
                 103,
                 426,
@@ -277,12 +298,12 @@ fn build(dialog: HWND, request: &Request) -> bool {
                 .unwrap_or(archive.as_os_str())
                 .to_string_lossy();
             let selection = if *count == 0 {
-                "전체 항목".to_owned()
+                crate::messages::t("전체 항목").to_owned()
             } else {
-                format!("{count}개 선택")
+                format!("{count}{}", crate::messages::t("개 선택"))
             };
             text(dialog, SOURCES, &format!("{archive}  ·  {selection}"));
-            (w!("풀 위치"), 47)
+            (tw!("풀 위치"), 47)
         }
     };
     if !child(0, label, headline.0, 16, headline.1, 426, 20, 0)
@@ -290,7 +311,7 @@ fn build(dialog: HWND, request: &Request) -> bool {
         || !child(
             CHOOSE,
             button,
-            w!("찾아보기"),
+            tw!("찾아보기"),
             365,
             headline.1 + 21,
             77,
@@ -310,7 +331,7 @@ fn build(dialog: HWND, request: &Request) -> bool {
         || !child(
             IDCANCEL as usize,
             button,
-            w!("취소"),
+            tw!("취소"),
             270,
             height - 51,
             76,
@@ -342,7 +363,7 @@ fn choose_files(owner: HWND) -> Vec<PathBuf> {
     let mut options = OPENFILENAMEW {
         lStructSize: size_of::<OPENFILENAMEW>() as u32,
         hwndOwner: owner,
-        lpstrFilter: w!("모든 파일\0*.*\0"),
+        lpstrFilter: tw!("모든 파일", "\0*.*\0"),
         lpstrFile: data.as_mut_ptr(),
         nMaxFile: data.len() as u32,
         Flags: OFN_EXPLORER | OFN_NOCHANGEDIR | OFN_FILEMUSTEXIST | OFN_ALLOWMULTISELECT,

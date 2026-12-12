@@ -1,3 +1,4 @@
+import { t } from "./language.js";
 import React, { useEffect, useRef, useState } from "react";
 import * as Menu from "@radix-ui/react-menubar";
 
@@ -60,7 +61,7 @@ export default function DocumentMenu({ groups, disabled }) {
     };
   }, [disabled, hints, value]);
 
-  return <Menu.Root ref={bar} className="menubar" aria-label="주 메뉴" loop value={value}
+  return <Menu.Root ref={bar} className="menubar" aria-label={t("주 메뉴")} loop value={value}
     onBlur={event => { if (!event.relatedTarget?.closest('[role="menu"], [role="menubar"]')) setHints(false); }}
     onValueChange={setValue}>
     {groups.map(({ key, label, items }) => <Menu.Menu key={key} value={key}>

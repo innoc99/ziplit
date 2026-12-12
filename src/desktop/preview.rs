@@ -23,7 +23,7 @@ pub(super) async fn preview_entry(
     request: u32,
 ) -> Result<Response, String> {
     let state = app.state::<Desktop>();
-    let index = current_index(&state, &source).map_err(|e| e.to_string())?;
+    let index = current_index(&state, &source).map_err(crate::messages::error)?;
     let cancel = Arc::new(AtomicBool::new(false));
     if let Some((_, old)) = state
         .preview_request
@@ -45,7 +45,7 @@ pub(super) async fn preview_entry(
     }
     result
         .map_err(|e| e.to_string())?
-        .map_err(|e| format!("{e:#}"))
+        .map_err(crate::messages::error)
 }
 
 #[tauri::command]
@@ -184,7 +184,7 @@ pub(super) async fn open_entry(
     member: String,
     ordinal: usize,
 ) -> Result<OpenResult, String> {
-    let index = current_index(&app.state::<Desktop>(), &source).map_err(|e| e.to_string())?;
+    let index = current_index(&app.state::<Desktop>(), &source).map_err(crate::messages::error)?;
     let root = app
         .path()
         .app_cache_dir()
@@ -230,7 +230,7 @@ pub(super) async fn open_entry(
     })
     .await
     .map_err(|e| e.to_string())?
-    .map_err(|e| format!("{e:#}"))
+    .map_err(crate::messages::error)
 }
 
 #[cfg(test)]
