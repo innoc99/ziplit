@@ -9,6 +9,7 @@ macro_rules! tw {
         VALUE.as_ptr()
     }};
 }
+mod password;
 mod progress;
 mod task_form;
 
@@ -101,6 +102,7 @@ struct Operation {
 
 #[derive(Default)]
 struct Counts {
+    prompt: std::sync::Mutex<Option<password::Prompt>>,
     percent: std::sync::atomic::AtomicU8,
     files: std::sync::atomic::AtomicUsize,
     bytes: std::sync::atomic::AtomicU64,
@@ -319,11 +321,10 @@ fn apply_startup(owner: HWND, mut args: Vec<OsString>) {
                 }
                 let archive_count = archives.len();
                 for (i, path) in archives.into_iter().enumerate() {
-                    let result = archive::extract_with_progress(
+                    let result = password::extract(
                         &path,
-                        &[],
-                        Destination::Smart,
                         &cancel,
+                        |invalid| password::request(&counts, &path, invalid, &cancel),
                         |count, current, percent| {
                             counts.percent.store(
                                 ((i * 100 + usize::from(percent)) / archive_count).min(99) as u8,
@@ -1390,6 +1391,18 @@ fn start_job(
 }
 
 fn tick(owner: HWND) {
+    // 암호창에서도 타이머가 실행되므로 창을 띄우기 전에 상태와 잠금을 놓아요.
+    let prompt = APP.with_borrow(|app| {
+        let job = app.operation.as_ref()?;
+        if job.cancel.load(Relaxed) {
+            return None;
+        }
+        job.counts.prompt.lock().unwrap().take()
+    });
+    if let Some(prompt) = prompt {
+        prompt.show(owner);
+        return;
+    }
     let loaded = APP.with_borrow_mut(|app| {
         let result = app.loading.as_ref()?.try_recv();
         match result {

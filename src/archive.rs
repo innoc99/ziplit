@@ -20,6 +20,8 @@ pub(crate) use korean::egg_first_volume;
 mod balance;
 pub use balance::Performance;
 mod fast_zip;
+#[cfg(test)]
+mod locked_tests;
 mod preview;
 mod small_files;
 pub use preview::{PreviewFile, PreviewKind, external_allowed, preview_kind};
@@ -88,8 +90,12 @@ pub struct Item {
 
 impl Index {
     pub fn read(path: &Path) -> Result<Self> {
+        Self::read_with_password(path, None)
+    }
+
+    pub fn read_with_password(path: &Path, password: Option<&str>) -> Result<Self> {
         let set = ArchiveSet::identify(path)?;
-        let archive = OpenArchive::read(&set)?;
+        let archive = OpenArchive::read_with_password(&set, password)?;
         let members = archive.members()?;
         let mut folders = BTreeMap::<String, Vec<Item>>::new();
         let mut seen_dirs = HashSet::new();
@@ -166,7 +172,7 @@ enum OpenArchive {
 }
 
 impl OpenArchive {
-    fn read(set: &ArchiveSet) -> Result<Self> {
+    fn read_with_password(set: &ArchiveSet, password: Option<&str>) -> Result<Self> {
         if matches!(
             set.kind,
             crate::format_name::Format::Alz | crate::format_name::Format::Egg
@@ -179,8 +185,15 @@ impl OpenArchive {
         if let Some(path) = set.spanned_zip() {
             return Ok(Self::Spanned(rarchive::Archive::open(path)?));
         }
-        let mut archive = set.open()?;
-        let entries = archive.entries()?;
+        let header_error = |e| {
+            if set.supports_password() {
+                decode_error(e, password.is_some(), false)
+            } else {
+                e
+            }
+        };
+        let mut archive = set.open(password).map_err(header_error)?;
+        let entries = archive.entries().map_err(header_error)?;
         Ok(Self::Other(archive, entries))
     }
 
@@ -273,7 +286,14 @@ impl OpenArchive {
             Self::Spanned(_) => unreachable!("분할 ZIP은 한 번에 읽는다."),
             Self::Other(archive, entries) => {
                 check_cancel(cancel)?;
-                let bytes = archive.read(index, &entries[index])?;
+                let entry = &entries[index];
+                let bytes = archive.read(index, entry).map_err(|e| {
+                    if entry.is_encrypted() {
+                        decode_error(e, true, true)
+                    } else {
+                        e
+                    }
+                })?;
                 check_cancel(cancel)?;
                 ensure!(
                     bytes.len() as u64 == expected || expected == 0,
@@ -509,8 +529,79 @@ pub fn extract_with_progress(
         destination,
         cancel,
         Performance::default(),
+        None,
         notify,
     )
+}
+
+#[derive(Debug)]
+pub struct PasswordRequired;
+impl std::fmt::Display for PasswordRequired {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("압축 파일 암호가 필요해요.")
+    }
+}
+impl std::error::Error for PasswordRequired {}
+
+#[derive(Debug)]
+struct InvalidPassword;
+impl std::fmt::Display for InvalidPassword {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("암호가 맞지 않거나 압축 파일이 손상됐어요.")
+    }
+}
+impl std::error::Error for InvalidPassword {}
+
+pub fn invalid_password(e: &anyhow::Error) -> bool {
+    e.is::<InvalidPassword>()
+        || matches!(
+            e.downcast_ref::<zip::result::ZipError>(),
+            Some(zip::result::ZipError::InvalidPassword)
+        )
+}
+
+// unarc-rs는 7Z 헤더 오류를 문자열로, 암호화된 본문 오류를 디코더 오류로 전달해요.
+fn decode_error(e: anyhow::Error, supplied: bool, payload: bool) -> anyhow::Error {
+    use unarc_rs::ArchiveError::*;
+    match e.downcast_ref::<unarc_rs::ArchiveError>() {
+        Some(EncryptionRequired { .. } | PasswordRequired { .. }) if !supplied => {
+            e.context(self::PasswordRequired)
+        }
+        Some(ExternalLibrary { library, message })
+            if library == "sevenz-rust2" && message == "PasswordRequired" && !supplied =>
+        {
+            e.context(self::PasswordRequired)
+        }
+        Some(InvalidPassword { .. }) => e.context(self::InvalidPassword),
+        Some(ExternalLibrary { library, message })
+            if supplied
+                && library == "sevenz-rust2"
+                && (message.starts_with("MaybeBadPassword(")
+                    || message == "ChecksumVerificationFailed") =>
+        {
+            e.context(self::InvalidPassword)
+        }
+        Some(InvalidHeader { format }) if supplied && !payload && format == "RAR" => {
+            e.context(self::InvalidPassword)
+        }
+        Some(DecompressionFailed { .. } | CrcMismatch { .. } | CorruptedEntry { .. })
+            if payload =>
+        {
+            e.context(self::InvalidPassword)
+        }
+        Some(Io(err))
+            if payload
+                && matches!(
+                    err.kind(),
+                    io::ErrorKind::InvalidInput
+                        | io::ErrorKind::InvalidData
+                        | io::ErrorKind::UnexpectedEof
+                ) =>
+        {
+            e.context(self::InvalidPassword)
+        }
+        _ => e,
+    }
 }
 
 pub fn extract_configured(
@@ -519,11 +610,12 @@ pub fn extract_configured(
     destination: Destination<'_>,
     cancel: &AtomicBool,
     policy: Performance,
+    password: Option<&str>,
     mut notify: impl FnMut(usize, u64, u8),
 ) -> Result<Summary> {
     notify(0, 0, 0);
     let set = ArchiveSet::identify(archive)?;
-    let mut archive = OpenArchive::read(&set)?;
+    let mut archive = OpenArchive::read_with_password(&set, password)?;
     let selected: HashSet<&str> = selected.iter().map(String::as_str).collect();
     let mut planned = Vec::new();
     let mut roots = HashSet::new();
@@ -541,8 +633,10 @@ pub fn extract_configured(
         }
         ensure!(member.regular, "링크나 특수 파일은 풀 수 없어요. {visible}");
         ensure!(
-            !member.encrypted,
-            "암호가 걸린 압축 파일은 첫 버전에서 풀 수 없어요."
+            !member.encrypted
+                || ((set.plain_zip() || set.supports_password())
+                    && matches!(destination, Destination::Named(_) | Destination::Smart)),
+            "이 형식의 암호 파일은 풀 수 없어요."
         );
         let relative = checked_relative(visible)?;
         let folded = normalize(&relative.to_string_lossy()).to_lowercase();
@@ -573,6 +667,10 @@ pub fn extract_configured(
             cancel,
         )?;
     }
+    let encrypted = planned.iter().any(|(_, _, m)| m.encrypted && !m.directory);
+    if encrypted && password.is_none() {
+        return Err(PasswordRequired.into());
+    }
     let base = match destination {
         Destination::Directory(path) | Destination::Named(path) => path,
         Destination::Smart => set.parent(),
@@ -594,7 +692,11 @@ pub fn extract_configured(
         Destination::Named(_) => true,
         Destination::Smart => roots.len() != 1 || collision,
     };
-    let root = if use_folder {
+    // 암호 오류나 인증 실패 시 부분 추출된 파일까지 함께 정리해요.
+    let staging = encrypted.then(|| tempfile::tempdir_in(&base)).transpose()?;
+    let root = if let Some(dir) = &staging {
+        dir.path().to_path_buf()
+    } else if use_folder {
         if let (Destination::Smart, Some(name)) = (destination, single_directory) {
             let output = reserve_directory(&base, name, 2, cancel)?;
             planned.retain_mut(|(_, path, _)| {
@@ -626,7 +728,7 @@ pub fn extract_configured(
         for (_, name, member) in &planned {
             validate_output(&base, name, member.directory)?;
         }
-        base
+        base.clone()
     };
     let mut progress = percent_callback(
         planned
@@ -668,7 +770,8 @@ pub fn extract_configured(
     let mut buf = vec![0; BUFFER];
     let mut count = 0;
     let mut bytes = 0;
-    let batch_small = matches!(archive, OpenArchive::Zip(_))
+    let batch_small = !encrypted
+        && matches!(archive, OpenArchive::Zip(_))
         && planned
             .iter()
             .filter(|e| small_files::eligible(e))
@@ -715,7 +818,20 @@ pub fn extract_configured(
                 NamedTempFile::new_in(parent)?
             };
             let mut update = |partial| progress(count, bytes + partial);
-            let written = if large {
+            let written = if member.encrypted && set.plain_zip() {
+                let OpenArchive::Zip(reader) = &mut archive else {
+                    unreachable!()
+                };
+                let mut file = reader
+                    .by_index_decrypt(index, password.unwrap_or_default().as_bytes())?
+                    .take(member.size.saturating_add(1));
+                let written = copy(&mut file, &mut output, &mut buf, cancel, &mut update)?;
+                ensure!(
+                    written == member.size,
+                    "ZIP의 원본 크기 정보와 실제 데이터가 달라요."
+                );
+                written
+            } else if large {
                 let mut writer = BufWriter::with_capacity(1024 * 1024, output.as_file_mut());
                 let written = archive.copy_member(
                     index,
@@ -752,6 +868,54 @@ pub fn extract_configured(
     }
     drop(progress);
     check_cancel(cancel)?;
+    let root = if let Some(dir) = staging {
+        // 인증이 끝난 뒤에만 원본 옆으로 옮겨요. 단일 파일은 기존 파일을 덮지 않아요.
+        if matches!(destination, Destination::Smart) && !use_folder && single_directory.is_none() {
+            let name = single.context("파일 이름이 비어 있어요.")?;
+            TempPath::try_from_path(dir.path().join(name))?.persist_noclobber(base.join(name))?;
+            notify(count, bytes, 100);
+            return Ok(Summary {
+                path: base,
+                count,
+                bytes,
+            });
+        }
+        let nested = single_directory.filter(|_| matches!(destination, Destination::Smart));
+        let source = nested
+            .map(|name| dir.path().join(name))
+            .unwrap_or_else(|| dir.path().to_owned());
+        let stem = if let Some(name) = nested {
+            name.to_str().context("파일 이름이 비어 있어요.")?
+        } else if checked_relative(set.stem()).is_ok() {
+            set.stem()
+        } else {
+            "Archive"
+        };
+        let mut number = 1u64;
+        loop {
+            check_cancel(cancel)?;
+            let dest = base.join(if number == 1 {
+                stem.to_owned()
+            } else {
+                format!("{stem} ({number})")
+            });
+            if !dest.try_exists()? {
+                match fs::rename(&source, &dest) {
+                    Ok(()) => {
+                        if nested.is_none() {
+                            let _ = dir.keep();
+                        }
+                        break dest;
+                    }
+                    Err(e) if e.kind() == io::ErrorKind::AlreadyExists => (),
+                    Err(e) => return Err(e.into()),
+                }
+            }
+            number += 1;
+        }
+    } else {
+        root
+    };
     notify(count, bytes, 100);
     Ok(Summary {
         path: root,
@@ -891,7 +1055,22 @@ pub fn create_configured(
     policy: Performance,
     notify: impl FnMut(usize, u64, u8),
 ) -> Result<Summary> {
-    create_zip(target, sources, method, cancel, notify, false, policy)
+    create_with_options(target, sources, method, cancel, policy, None, notify)
+}
+
+pub fn create_with_options(
+    target: &Path,
+    sources: &[PathBuf],
+    method: Method,
+    cancel: &AtomicBool,
+    policy: Performance,
+    password: Option<&str>,
+    notify: impl FnMut(usize, u64, u8),
+) -> Result<Summary> {
+    ensure!(password != Some(""), "암호를 입력해 주세요.");
+    create_zip(
+        target, sources, method, cancel, notify, false, policy, password,
+    )
 }
 
 pub fn create_beside(
@@ -937,6 +1116,7 @@ pub fn create_beside_with_suffix(
         notify,
         true,
         Performance::default(),
+        None,
     )
 }
 
@@ -948,6 +1128,7 @@ fn create_zip(
     mut notify: impl FnMut(usize, u64, u8),
     number_collisions: bool,
     policy: Performance,
+    password: Option<&str>,
 ) -> Result<Summary> {
     notify(0, 0, 0);
     ensure!(
@@ -974,7 +1155,12 @@ fn create_zip(
         .parent()
         .filter(|path| !path.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
-    let balanced = matches!(method, Method::Fast) && fast_zip::applies(&inputs);
+    ensure!(
+        password.is_none() || inputs.iter().any(|i| !i.directory),
+        "암호를 설정하려면 파일을 하나 이상 추가해 주세요."
+    );
+    let balanced =
+        password.is_none() && matches!(method, Method::Fast) && fast_zip::applies(&inputs);
     let output = if balanced {
         large_output(parent)?
     } else {
@@ -988,7 +1174,7 @@ fn create_zip(
     let (count, bytes) = if balanced {
         fast_zip::write(file, &inputs, cancel, policy, &mut progress)?
     } else {
-        write_standard(file, inputs, method, cancel, &mut progress)?
+        write_standard(file, inputs, method, password, cancel, &mut progress)?
     };
     check_cancel(cancel)?;
     let mut path = target.to_owned();
@@ -1023,6 +1209,7 @@ fn write_standard(
     file: File,
     inputs: Vec<Input>,
     method: Method,
+    password: Option<&str>,
     cancel: &AtomicBool,
     mut progress: impl FnMut(usize, u64),
 ) -> Result<(usize, u64)> {
@@ -1044,6 +1231,10 @@ fn write_standard(
             .compression_method(compression)
             .compression_level(level)
             .large_file(input.bytes >= u32::MAX as u64 - BUFFER as u64);
+        let options = match password {
+            Some(pass) => options.with_aes_encryption(zip::AesMode::Aes256, pass),
+            None => options,
+        };
         zip.start_file(&input.name, options)?;
         bytes += copy(
             &mut File::open(&input.path)?,
@@ -1057,4 +1248,87 @@ fn write_standard(
     }
     zip.finish()?.flush()?;
     Ok((count, bytes))
+}
+
+#[cfg(test)]
+#[test]
+fn password_zip_retry_and_selection() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let path = tmp.path().join("locked.zip");
+    let out = tmp.path().join("out");
+    fs::create_dir(&out)?;
+    let mut writer = ZipWriter::new(File::create(&path)?);
+    writer.start_file("public.txt", SimpleFileOptions::default())?;
+    writer.write_all(b"public")?;
+    writer.start_file(
+        "secret.txt",
+        SimpleFileOptions::default().with_aes_encryption(zip::AesMode::Aes256, " 암호 "),
+    )?;
+    writer.write_all(b"private")?;
+    writer.finish()?;
+    let run = |selected: &[String], pass: Option<&str>| {
+        extract_configured(
+            &path,
+            selected,
+            Destination::Named(&out),
+            &AtomicBool::new(false),
+            Performance::default(),
+            pass,
+            |_, _, _| {},
+        )
+    };
+    assert!(run(&[], None).err().unwrap().is::<PasswordRequired>());
+    assert!(matches!(
+        run(&[], Some("wrong"))
+            .err()
+            .unwrap()
+            .downcast_ref::<zip::result::ZipError>(),
+        Some(zip::result::ZipError::InvalidPassword)
+    ));
+    assert_eq!(out.read_dir()?.count(), 0);
+    let plain = run(&["public.txt".into()], None)?;
+    assert_eq!(plain.count, 1);
+    let result = run(&[], Some(" 암호 "))?;
+    assert_ne!(plain.path, result.path);
+    assert_eq!(fs::read(result.path.join("secret.txt"))?, b"private");
+    assert!(!plain.path.join("secret.txt").exists());
+
+    let cancel = AtomicBool::new(false);
+    assert!(
+        extract_configured(
+            &path,
+            &[],
+            Destination::Named(&out),
+            &cancel,
+            Performance::default(),
+            Some(" 암호 "),
+            |files, _, _| {
+                if files > 0 {
+                    cancel.store(true, Ordering::Relaxed);
+                }
+            }
+        )
+        .is_err()
+    );
+    assert_eq!(out.read_dir()?.count(), 2);
+
+    // 마지막 항목의 인증 코드만 훼손해도 결과 폴더가 남으면 안 돼요.
+    let mut data = fs::read(&path)?;
+    let central = data.windows(4).position(|w| w == b"PK\x01\x02").unwrap();
+    data[central - 1] ^= 1;
+    fs::write(&path, data)?;
+    assert!(run(&[], Some(" 암호 ")).is_err());
+    assert_eq!(out.read_dir()?.count(), 2);
+
+    use zip::unstable::write::FileOptionsExt;
+    let mut writer = ZipWriter::new(File::create(&path)?);
+    writer.start_file(
+        "old.txt",
+        SimpleFileOptions::default().with_deprecated_encryption(b"legacy")?,
+    )?;
+    writer.write_all(b"legacy text")?;
+    writer.finish()?;
+    let legacy = run(&["old.txt".into()], Some("legacy"))?;
+    assert_eq!(fs::read(legacy.path.join("old.txt"))?, b"legacy text");
+    Ok(())
 }

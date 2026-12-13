@@ -20,6 +20,7 @@ pub(super) async fn preview_entry(
     source: PathBuf,
     member: String,
     ordinal: usize,
+    password: Option<String>,
     request: u32,
 ) -> Result<Response, String> {
     let state = app.state::<Desktop>();
@@ -34,18 +35,16 @@ pub(super) async fn preview_entry(
         old.store(true, Ordering::Relaxed);
     }
     let result = tauri::async_runtime::spawn_blocking(move || -> Result<Response> {
-        let file = index.prepare_preview(ordinal, &member, false, &cancel)?;
+        let bytes = index.preview_bytes(ordinal, &member, password.as_deref(), &cancel)?;
         ensure!(!cancel.load(Ordering::Relaxed), "선택이 바뀌었어요.");
-        Ok(Response::new(fs::read(&file.path)?))
+        Ok(Response::new(bytes))
     })
     .await;
     let mut active = state.preview_request.lock().unwrap();
     if active.as_ref().is_some_and(|(id, _)| *id == request) {
         active.take();
     }
-    result
-        .map_err(|e| e.to_string())?
-        .map_err(crate::messages::error)
+    result.map_err(|e| e.to_string())?.map_err(archive_error)
 }
 
 #[tauri::command]
@@ -67,48 +66,61 @@ fn prune_copies(root: &Path) {
         if !e.file_name().to_string_lossy().starts_with("open-") {
             continue;
         }
-        let Ok(meta) = fs::symlink_metadata(&path) else {
-            continue;
-        };
-        use std::os::windows::fs::MetadataExt;
-        if !meta.is_dir()
-            || meta.file_attributes() & 0x400 != 0
-            || !meta
+        prune_copy(&path, true);
+    }
+}
+
+pub(super) fn clear_protected(state: &Desktop) {
+    for path in state.protected_copies.lock().unwrap().drain(..) {
+        prune_copy(&path, false);
+    }
+}
+
+// 잠긴 복사본은 표식을 유지해 다음 정리 때 다시 시도해요.
+fn prune_copy(path: &Path, expired_only: bool) {
+    let Ok(meta) = fs::symlink_metadata(&path) else {
+        return;
+    };
+    use std::os::windows::fs::MetadataExt;
+    if !meta.is_dir()
+        || meta.file_attributes() & 0x400 != 0
+        || expired_only
+            && !meta
                 .modified()
                 .ok()
                 .and_then(|t| t.elapsed().ok())
                 .is_some_and(|age| age.as_secs() > 7 * 86400)
-        {
-            continue;
-        }
-        let marker = path.join(".ziplit-copy");
-        let Ok(name) = fs::read_to_string(&marker) else {
-            continue;
-        };
-        if Path::new(&name).file_name().and_then(|n| n.to_str()) != Some(&name)
-            || !archive::external_allowed(&name)
-        {
-            continue;
-        }
-        let copy = path.join(name);
-        if let Ok(meta) = fs::symlink_metadata(&copy) {
-            if !meta.is_file()
-                || meta.file_attributes() & 0x400 != 0
-                || !meta
+    {
+        return;
+    }
+    let marker = path.join(".ziplit-copy");
+    let Ok(name) = fs::read_to_string(&marker) else {
+        return;
+    };
+    if Path::new(&name).file_name().and_then(|n| n.to_str()) != Some(&name)
+        || !archive::external_allowed(&name)
+    {
+        return;
+    }
+    let copy = path.join(name);
+    if let Ok(meta) = fs::symlink_metadata(&copy) {
+        if !meta.is_file()
+            || meta.file_attributes() & 0x400 != 0
+            || expired_only
+                && !meta
                     .modified()
                     .ok()
                     .and_then(|t| t.elapsed().ok())
                     .is_some_and(|age| age.as_secs() > 7 * 86400)
-            {
-                continue;
-            }
-            if fs::remove_file(&copy).is_err() {
-                continue;
-            }
+        {
+            return;
         }
-        let _ = fs::remove_file(marker);
-        let _ = fs::remove_dir(path);
+        if fs::remove_file(&copy).is_err() {
+            return;
+        }
     }
+    let _ = fs::remove_file(marker);
+    let _ = fs::remove_dir(path);
 }
 
 #[derive(Serialize, PartialEq)]
@@ -183,6 +195,7 @@ pub(super) async fn open_entry(
     source: PathBuf,
     member: String,
     ordinal: usize,
+    password: Option<String>,
 ) -> Result<OpenResult, String> {
     let index = current_index(&app.state::<Desktop>(), &source).map_err(crate::messages::error)?;
     let root = app
@@ -191,17 +204,11 @@ pub(super) async fn open_entry(
         .map_err(|e| e.to_string())?
         .join("opened-members");
     tauri::async_runtime::spawn_blocking(move || -> Result<OpenResult> {
-        let file = index.prepare_preview(ordinal, &member, true, &AtomicBool::new(false))?;
         fs::create_dir_all(&root)?;
         static PRUNE: std::sync::Once = std::sync::Once::new();
         PRUNE.call_once(|| prune_copies(&root));
         let dir = tempfile::Builder::new().prefix("open-").tempdir_in(&root)?;
-        let path = dir.path().join(
-            file.path
-                .file_name()
-                .context("파일 이름을 읽을 수 없어요.")?,
-        );
-        fs::copy(&file.path, &path)?;
+        let (path, protected) = index.copy_for_open(ordinal, &member, password.as_deref(), &dir)?;
         fs::write(
             dir.path().join(".ziplit-copy"),
             path.file_name().unwrap().to_string_lossy().as_bytes(),
@@ -224,13 +231,21 @@ pub(super) async fn open_entry(
         }
         let result = launched?;
         if result == OpenResult::Opened {
-            let _retained = dir.keep();
+            if protected {
+                app.state::<Desktop>()
+                    .protected_copies
+                    .lock()
+                    .unwrap()
+                    .push(dir.keep());
+            } else {
+                let _retained = dir.keep();
+            }
         }
         Ok(result)
     })
     .await
     .map_err(|e| e.to_string())?
-    .map_err(crate::messages::error)
+    .map_err(archive_error)
 }
 
 #[cfg(test)]
@@ -255,4 +270,18 @@ mod tests {
             assert_eq!(requires_extraction(&path, &wide), expected, "{name}");
         }
     }
+}
+
+#[test]
+fn protected_cleanup_only_removes_marked_copy() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path();
+    for name in [".ziplit-copy", "note.txt", "extra.txt"] {
+        fs::write(path.join(name), b"note.txt").unwrap();
+    }
+    prune_copy(path, true);
+    assert!(path.join("note.txt").exists());
+    prune_copy(path, false);
+    assert!(!path.join("note.txt").exists());
+    assert!(path.join("extra.txt").exists());
 }

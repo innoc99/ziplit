@@ -1,5 +1,5 @@
 import { t } from "./language.js";
-import React, { lazy, Suspense, useEffect, useState } from "react";
+import React, { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { ExternalLink, PanelBottom, X } from "lucide-react";
 import { Button } from "./ui.jsx";
@@ -21,9 +21,18 @@ function decode(bytes) {
   }
 }
 
-export default function Preview({ source, row, onOpen, onExtract, onClose }) {
+export default function Preview({ source, row, onOpen, onExtract, onClose, onUnlock }) {
   const [result, setResult] = useState(null);
   const [error, setError] = useState("");
+  const [locked, setLocked] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const secret = useRef();
+  function unlock(password) {
+    secret.current = password;
+    setLocked(false);
+    setError("");
+    setAttempt(n => n + 1);
+  }
   const supported = ["image", "text", "pdf"].includes(row.view);
   useEffect(() => {
     if (!supported) return;
@@ -34,11 +43,13 @@ export default function Preview({ source, row, onOpen, onExtract, onClose }) {
     const timer = setTimeout(async () => {
       pending = true;
       try {
+        const password = secret.current;
+        secret.current = undefined;
         const raw = await invoke("preview_entry", {
           source,
           member: row.target,
           ordinal: row.ordinal,
-          request,
+          request, password,
         });
         if (!active) return;
         const data = new Uint8Array(raw);
@@ -54,7 +65,11 @@ export default function Preview({ source, row, onOpen, onExtract, onClose }) {
           setResult({ text: decode(data), truncated: row.size == null ? data.length === 256 * 1024 : data.length < row.size });
         else setResult({ data });
       } catch (e) {
-        if (active) setError(String(e));
+        if (!active) return;
+        if (e === "ZIP_PASSWORD_REQUIRED" || e === "ZIP_PASSWORD_INVALID") {
+          setLocked(true);
+          if (e === "ZIP_PASSWORD_INVALID") onUnlock(unlock, true);
+        } else setError(String(e));
       } finally {
         pending = false;
       }
@@ -65,7 +80,7 @@ export default function Preview({ source, row, onOpen, onExtract, onClose }) {
       if (pending) invoke("cancel_preview", { request }).catch(() => {});
       if (url) URL.revokeObjectURL(url);
     };
-  }, [source, row, supported]);
+  }, [source, row, supported, attempt]);
 
   return (
     <aside className="preview" aria-label={t("파일 미리보기")}>
@@ -94,7 +109,11 @@ export default function Preview({ source, row, onOpen, onExtract, onClose }) {
           <X />
         </Button>
       </div>
-      {!supported || error || !result ? (
+      {locked ? (
+        <div className="preview-note">
+          <Button onClick={() => onUnlock(unlock, false)}>{t("암호 입력 후 미리보기")}</Button>
+        </div>
+      ) : !supported || error || !result ? (
         <p className="preview-note" role="status">
           {error ||
             (!supported

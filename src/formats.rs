@@ -250,8 +250,15 @@ impl ArchiveSet {
         parent(&self.first)
     }
 
-    pub fn open(&self) -> Result<OtherArchive> {
-        let options = ArchiveOptions::new().with_verify_crc(true);
+    pub fn supports_password(&self) -> bool {
+        matches!(self.kind, Format::SevenZip | Format::Rar)
+    }
+
+    pub fn open(&self, password: Option<&str>) -> Result<OtherArchive> {
+        let mut options = ArchiveOptions::new().with_verify_crc(true);
+        if let Some(pass) = password.filter(|_| self.supports_password()) {
+            options = options.with_password(pass);
+        }
         match (self.kind, self.parts.is_empty()) {
             (Format::Zip, false) => Ok(OtherArchive::Split(Box::new(
                 ArchiveFormat::open_multi_volume_zip(&self.parts, options)?,

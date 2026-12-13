@@ -28,6 +28,8 @@
 
 <p align="center"><img src="./docs/screenshots/en-create.png" width="490" alt="Four files ready to add to a new ZIP"></p>
 
+To set a password, expand **Advanced options** and enter the same password twice. AES-256 protects file contents. File names remain visible. Creating a ZIP from the File Explorer context menu produces a regular ZIP.
+
 Review the files and click **Choose save location**. Track progress or cancel the job in the status bar at the bottom of the window.
 
 ![Status bar with file count, bytes processed, progress, and a Cancel button](./docs/screenshots/en-progress.png)
@@ -67,7 +69,9 @@ If the selection includes a regular file or folder, Explorer offers **Create ZIP
 | Browse and extract | ZIP, 7z, RAR, TAR and compressed TAR, GZIP, BZIP2, XZ, Zstandard, Unix compress, ALZ, EGG, CAB (uncompressed, MSZIP, LZX), ARJ, LHA/LZH |
 | Browse and extract as archives | CBZ, CBR, CB7, JAR, APK, EPUB |
 
-Keep all parts of a split archive in one folder. Supported sets include `.z01` + `.zip`, `.zip.001`, `.7z.001`, `.part1.rar` and older `.r00` sets. Password-protected archives are currently unsupported.
+Keep all parts of a split archive in one folder. Supported sets include `.z01` + `.zip`, `.zip.001`, `.7z.001`, `.part1.rar` and older `.r00` sets.
+
+You can extract all or selected items from password-protected single-volume ZIP, 7z, and RAR archives. If a 7z or RAR archive has encrypted file names, enter its password to see the list. For single-volume ZIP files, you can also preview supported entries or open them in their default app. Opening an entry in another app creates a decrypted temporary copy. **Smart Extract** in File Explorer prompts for a password when needed.
 
 ## Build from source
 

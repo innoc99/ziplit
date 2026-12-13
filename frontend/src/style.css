@@ -433,3 +433,18 @@ footer .button.normal { min-height:21px; height:21px; }
   .columns .col-kind, .file-row .col-kind { display:none; }
   footer:has(progress) { gap:7px; }
 }
+
+.unlock input {
+  width:100%; margin-top:10px; padding:8px 10px;
+  border:1px solid var(--line); border-radius:7px; background:white;
+}
+.unlock input:focus { outline:2px solid #2876cf; outline-offset:1px; }
+.unlock [role=alert] { margin-top:8px; color:#ab342b; }
+.unlock .modal-foot { justify-content:flex-end; }
+
+.create-options { margin-top: 12px; }
+.create-options summary { cursor: pointer; padding: 4px 0; }
+.create-options small { margin-inline-start: 8px; color: var(--muted); }
+.create-options label { display: block; margin-top: 8px; }
+.create-options input { margin-top: 3px; }
+.create-options p { font-size: 12px; }

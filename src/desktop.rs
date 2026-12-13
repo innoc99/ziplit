@@ -18,6 +18,7 @@ use ziplit::{
 
 #[derive(Default)]
 struct Desktop {
+    protected_copies: Mutex<Vec<PathBuf>>,
     startup: Option<PathBuf>,
     index: Mutex<Option<(PathBuf, Arc<Index>)>>,
     job: Mutex<Option<Arc<AtomicBool>>>,
@@ -64,6 +65,7 @@ async fn browse(
     place: Option<String>,
     member: String,
     refresh: bool,
+    password: Option<String>,
 ) -> Result<Listing, String> {
     tauri::async_runtime::spawn_blocking(move || -> anyhow::Result<Listing> {
         let state = app.state::<Desktop>();
@@ -85,7 +87,7 @@ async fn browse(
             let index = if let Some(index) = cached {
                 index
             } else {
-                let index = Arc::new(Index::read(&path)?);
+                let index = Arc::new(Index::read_with_password(&path, password.as_deref())?);
                 *state.index.lock().unwrap() = Some((path.clone(), Arc::clone(&index)));
                 index
             };
@@ -150,7 +152,7 @@ async fn browse(
     })
     .await
     .map_err(|e| e.to_string())?
-    .map_err(crate::messages::error)
+    .map_err(archive_error)
 }
 
 #[derive(Serialize, Clone)]
@@ -163,6 +165,7 @@ struct Progress {
 #[derive(serde::Deserialize, Default)]
 #[serde(default)]
 struct JobOptions {
+    password: Option<String>,
     stored: bool,
     reveal: bool,
     performance: archive::Performance,
@@ -205,7 +208,7 @@ async fn perform_job(
         };
         let options = options.unwrap_or_default();
         let summary = match kind.as_str() {
-            "create" => archive::create_configured(
+            "create" => archive::create_with_options(
                 &destination,
                 &items.into_iter().map(PathBuf::from).collect::<Vec<_>>(),
                 if options.stored {
@@ -215,6 +218,7 @@ async fn perform_job(
                 },
                 &cancel,
                 options.performance,
+                options.password.as_deref(),
                 progress,
             )?,
             "extract" => archive::extract_configured(
@@ -225,6 +229,7 @@ async fn perform_job(
                 Destination::Named(&destination),
                 &cancel,
                 options.performance,
+                options.password.as_deref(),
                 progress,
             )?,
             _ => anyhow::bail!("알 수 없는 작업이에요."),
@@ -241,9 +246,17 @@ async fn perform_job(
     })
     .await;
     *app.state::<Desktop>().job.lock().unwrap() = None;
-    result
-        .map_err(|e| e.to_string())?
-        .map_err(crate::messages::error)
+    result.map_err(|e| e.to_string())?.map_err(archive_error)
+}
+
+fn archive_error(e: anyhow::Error) -> String {
+    if e.is::<archive::PasswordRequired>() {
+        return "ZIP_PASSWORD_REQUIRED".into();
+    }
+    if archive::invalid_password(&e) {
+        return "ZIP_PASSWORD_INVALID".into();
+    }
+    crate::messages::error(e)
 }
 
 #[tauri::command]
@@ -311,6 +324,9 @@ pub fn run(startup: Option<PathBuf>) {
             cancel_job
         ])
         .on_window_event(|window, event| {
+            if let tauri::WindowEvent::Destroyed = event {
+                preview::clear_protected(&window.state::<Desktop>());
+            }
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 if window.state::<Desktop>().job.lock().unwrap().is_some() {
                     api.prevent_close();

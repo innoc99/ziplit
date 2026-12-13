@@ -1,4 +1,5 @@
 import { t, items, language, locale, preference } from "./language.js";
+import CreateOptions from "./CreateOptions.jsx";
 import Settings from "./Settings.jsx";
 import { initialFolder, jobOptions, loadPreferences } from "./preferences.js";
 import About from "./About.jsx";
@@ -155,7 +156,7 @@ function App() {
     win.setTitle(document.title).catch(e => setError(String(e)));
   }, [title]);
   const opening = useRef(new Set());
-  async function openMember(row) {
+  async function openMember(row, password) {
     if (!row.external) {
       return extract([row.target]);
     }
@@ -163,8 +164,12 @@ function App() {
     if (opening.current.has(key)) return;
     opening.current.add(key);
     try {
-      const result = await invoke("open_entry", {source: listing.path, member: row.target, ordinal: row.ordinal});
+      const result = await invoke("open_entry", {source: listing.path, member: row.target, ordinal: row.ordinal, password});
       if (result === "extractOnly") await extract([row.target]);
+    } catch (e) {
+      if (e !== "ZIP_PASSWORD_REQUIRED" && e !== "ZIP_PASSWORD_INVALID") throw e;
+      setDialog({ type: "unlock", source: row.name, external: true,
+        invalid: e === "ZIP_PASSWORD_INVALID", submit: report(pass => openMember(row, pass)) });
     } finally {
       opening.current.delete(key);
     }
@@ -179,7 +184,7 @@ function App() {
       ),
     );
   }
-  async function navigate(dest, { at = null, refresh = false, highlight } = {}) {
+  async function navigate(dest, { at = null, refresh = false, highlight, password } = {}) {
     const id = ++request.current;
     setLoading(true);
     setError("");
@@ -192,7 +197,8 @@ function App() {
             path: dest.path || null,
             place: dest.place || null,
             member: dest.member || "",
-            refresh: refresh || !dest.member,
+            refresh: refresh || (!dest.member && !(archive && dest.path === listing.path && dest.member === "")),
+            password,
           });
       if (id !== request.current) return;
       if (at !== null) nav.current.at = at;
@@ -223,7 +229,12 @@ function App() {
         });
       }
     } catch (e) {
-      if (id === request.current) setError(String(e));
+      if (id !== request.current) return;
+      if (e === "ZIP_PASSWORD_REQUIRED" || e === "ZIP_PASSWORD_INVALID") {
+        setDialog({ type: "unlock", source: dest.path, browse: true,
+          invalid: e === "ZIP_PASSWORD_INVALID",
+          submit: pass => navigate(dest, { at, refresh, highlight, password: pass }) });
+      } else setError(String(e));
     } finally {
       if (id === request.current) setLoading(false);
     }
@@ -286,7 +297,7 @@ function App() {
     );
     setNotice(t("즐겨찾기를 변경했어요."));
   }
-  async function work(kind, source, destination, items) {
+  async function work(kind, source, destination, items, password) {
     if (!destination || job.current) return;
     job.current = true;
     setBusy(true);
@@ -301,16 +312,20 @@ function App() {
         source,
         destination,
         items,
-        options: jobOptions(prefs),
+        options: { ...jobOptions(prefs), password },
       });
       setProgress(current => ({ ...current, percent: 100 }));
       await Promise.all([
-        navigate(where, { refresh: true }),
+        kind === "extract" && archive ? null : navigate(where, { refresh: true }),
         new Promise(resolve => setTimeout(resolve, 200)),
       ]);
       setNotice(t("100% 완료 · ") + result);
     } catch (e) {
-      setError(String(e));
+      if (kind === "extract" && (e === "ZIP_PASSWORD_REQUIRED" || e === "ZIP_PASSWORD_INVALID")) {
+        setDialog({ type: "unlock", source, destination, items, invalid: e === "ZIP_PASSWORD_INVALID" });
+      } else {
+        setError(String(e));
+      }
     } finally {
       job.current = false;
       setCancelling(false);
@@ -357,13 +372,13 @@ function App() {
     });
     if (paths) setDraft((old) => [...new Set([...old, ...[].concat(paths)])]);
   }
-  async function create() {
+  async function create(password) {
     const p = await save({
       defaultPath:
         (basename(draft[0]).replace(/\.[^.]+$/, "") || t("새 압축")) + ".zip",
       filters: [{ name: "ZIP", extensions: ["zip"] }],
     });
-    if (p) await work("create", null, p, draft);
+    if (p) await work("create", null, p, draft, password);
   }
   function select(id, add) {
     setSelection((prev) => {
@@ -385,7 +400,7 @@ function App() {
   }
   live.current = {
     drop: async (paths) => {
-      if (!paths.length || job.current) return;
+      if (!paths.length || job.current || dialog) return;
       if (paths.length === 1) {
         try {
           const p = paths[0];
@@ -639,6 +654,7 @@ function App() {
           {preview && <Preview key={JSON.stringify([listing.path,preview.ordinal])} source={listing.path} row={preview}
             onClose={() => {setSelection(new Set()); document.querySelector('[role="listbox"]')?.focus();}}
             onExtract={report(() => extract([preview.target]))}
+            onUnlock={(submit, invalid) => setDialog({ type: "unlock", source: preview.name, submit, invalid })}
             onOpen={report(() => openMember(preview))} />}
           </div>
         </article>
@@ -675,6 +691,30 @@ function App() {
           <Button variant="default" onClick={() => setError("")}>
             {t("확인")}
           </Button>
+        </Modal>
+      )}
+      {dialog?.type === "unlock" && !error && (
+        <Modal title={t("압축 파일 암호 입력")} onClose={() => setDialog(null)}>
+          <form className="unlock" autoComplete="off" onSubmit={event => {
+            event.preventDefault();
+            const field = event.currentTarget.elements.namedItem("zip-password");
+            const password = field.value;
+            field.value = "";
+            if (dialog.submit) {
+              setDialog(null);
+              dialog.submit(password);
+            } else work("extract", dialog.source, dialog.destination, dialog.items, password);
+          }}>
+            <p dir="auto">{basename(dialog.source)}</p>
+            {dialog.external && <p>{t("기본 앱으로 열면 암호가 풀린 임시 복사본이 만들어져요.")}</p>}
+            <input type="password" id="zip-password" required autoFocus autoComplete="off"
+              aria-label={t("압축 파일 암호 입력")} aria-invalid={dialog.invalid} />
+            {dialog.invalid && <p role="alert">{t("암호가 맞지 않아요. 다시 입력해 주세요.")}</p>}
+            <div className="modal-foot">
+              <Button type="button" onClick={() => setDialog(null)}>{t("취소")}</Button>
+              <Button type="submit" variant="default">{dialog.external ? t("기본 앱에서 열기") : dialog.browse ? t("열기") : dialog.submit ? t("미리보기") : t("풀기")}</Button>
+            </div>
+          </form>
         </Modal>
       )}
       {dialog === "settings" && !error && (
@@ -726,16 +766,7 @@ function App() {
               </li>
             ))}
           </ul>
-          <div className="modal-foot">
-            <span>{items(draft.length)}</span>
-            <Button
-              variant="default"
-              disabled={!draft.length}
-              onClick={report(create)}
-            >
-              {t("저장 위치 선택")}
-            </Button>
-          </div>
+          <CreateOptions count={draft.length} onSave={report(create)} />
         </Modal>
       )}
     </main>
