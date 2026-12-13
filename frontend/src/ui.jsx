@@ -21,7 +21,7 @@ export const Button = React.forwardRef(function Button(
     />
   );
 });
-export function Modal({ title, children, onClose }) {
+export function Modal({ title, children, onClose, className = "" }) {
   return (
     <Dialog.Root
       open
@@ -31,7 +31,7 @@ export function Modal({ title, children, onClose }) {
     >
       <Dialog.Portal>
         <Dialog.Overlay className="overlay" />
-        <Dialog.Content className="modal" aria-describedby={undefined}>
+        <Dialog.Content className={("modal " + className).trim()} aria-describedby={undefined}>
           <header>
             <Dialog.Title>{title}</Dialog.Title>
             <Dialog.Close asChild>

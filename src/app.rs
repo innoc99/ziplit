@@ -9,6 +9,7 @@ macro_rules! tw {
         VALUE.as_ptr()
     }};
 }
+mod progress;
 mod task_form;
 
 use std::cell::RefCell;
@@ -251,8 +252,8 @@ fn centered_progress_bounds(work: RECT, dpi: u32) -> (i32, i32, i32, i32) {
     let scaled = |value| ((value * dpi + 48) / 96) as i32;
     let available_width = work.right - work.left;
     let available_height = work.bottom - work.top;
-    let width = scaled(366u32).min(available_width);
-    let height = scaled(93u32).min(available_height);
+    let width = scaled(400u32).min(available_width);
+    let height = scaled(156u32).min(available_height);
     (
         work.left + (available_width - width) / 2,
         work.top + (available_height - height) / 2,
@@ -413,30 +414,11 @@ fn open_place(owner: HWND, place: Place) {
 unsafe extern "system" fn progress_proc(owner: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     unsafe {
         match msg {
-            WM_CREATE => {
-                let mut area = RECT::default();
-                GetClientRect(owner, &mut area);
-                let inset = scaled(owner, 18);
-                let height = scaled(owner, 9);
-                let bar = CreateWindowExW(
-                    0,
-                    PROGRESS_CLASSW,
-                    tw!("압축 풀기"),
-                    WS_CHILD | WS_VISIBLE | PBS_SMOOTH,
-                    inset,
-                    (area.bottom - height) / 2,
-                    area.right - 2 * inset,
-                    height,
-                    owner,
-                    PROGRESS as HMENU,
-                    GetModuleHandleW(null()),
-                    null(),
-                );
-                if bar.is_null() {
-                    return -1;
-                }
-                SendMessageW(bar, PBM_SETRANGE32, 0, 100);
-                0
+            WM_CREATE => progress::create(owner),
+            WM_CTLCOLORSTATIC => {
+                SetBkColor(wp as HDC, GetSysColor(COLOR_WINDOW));
+                SetTextColor(wp as HDC, GetSysColor(COLOR_WINDOWTEXT));
+                GetSysColorBrush(COLOR_WINDOW) as isize
             }
             WM_TIMER if wp == CLOSE_PROGRESS => {
                 DestroyWindow(owner);
@@ -464,12 +446,15 @@ unsafe extern "system" fn progress_proc(owner: HWND, msg: u32, wp: WPARAM, lp: L
                         false
                     }
                 });
-                if !pending {
+                if pending {
+                    progress::cancelling(owner);
+                } else {
                     DestroyWindow(owner);
                 }
                 0
             }
             WM_DESTROY => {
+                progress::release_fonts();
                 PostQuitMessage(0);
                 0
             }
@@ -1445,16 +1430,18 @@ fn tick(owner: HWND) {
         let compact = job.auto_close;
         let label = job.label;
         let cancelled = job.cancel.load(Relaxed);
+        let counts = Arc::clone(&job.counts);
         app.operation = None;
-        Some((result, close, cancelled, compact, label))
+        Some((result, close, cancelled, compact, label, counts))
     });
-    if let Some((result, close, cancelled, compact, label)) = done {
+    if let Some((result, close, cancelled, compact, label, counts)) = done {
         if close {
             unsafe {
                 if compact && result.is_ok() && !cancelled && IsWindowVisible(owner) != 0 {
                     KillTimer(owner, TIMER);
                     KillTimer(owner, SHOW_PROGRESS);
                     SendDlgItemMessageW(owner, PROGRESS as i32, PBM_SETPOS, 100, 0);
+                    progress::finish(owner, label, &counts);
                     let title = format!("{label} 100% — ZipLit");
                     SetWindowTextW(owner, wide(title.as_ref()).as_ptr());
                     if SetTimer(owner, CLOSE_PROGRESS, 200, None) == 0 {
@@ -1512,6 +1499,7 @@ fn tick(owner: HWND) {
         unsafe {
             SendDlgItemMessageW(owner, PROGRESS as i32, PBM_SETPOS, usize::from(percent), 0);
             if compact {
+                progress::update(owner, label, percent, count, bytes, cancelling);
                 let title = format!("{label} {percent}% — ZipLit");
                 SetWindowTextW(owner, wide(title.as_ref()).as_ptr());
                 return;
@@ -1677,9 +1665,9 @@ mod tests {
     #[test]
     fn progress_centers_in_each_monitors_available_area() {
         for (left, top, right, bottom, dpi, expected) in [
-            (0, 0, 1920, 1040, 96, (777, 473, 366, 93)),
-            (-2500, -200, 0, 1240, 144, (-1525, 450, 549, 140)),
-            (1920, 48, 3840, 1080, 192, (2514, 471, 732, 186)),
+            (0, 0, 1920, 1040, 96, (760, 442, 400, 156)),
+            (-2500, -200, 0, 1240, 144, (-1550, 403, 600, 234)),
+            (1920, 48, 3840, 1080, 192, (2480, 408, 800, 312)),
         ] {
             let area = RECT {
                 left,

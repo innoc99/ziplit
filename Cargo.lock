@@ -5199,7 +5199,7 @@ dependencies = [
 
 [[package]]
 name = "ziplit"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "anyhow",
  "crc32fast",
@@ -5224,7 +5224,7 @@ dependencies = [
 
 [[package]]
 name = "ziplit-shell"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "serde_json",
  "windows",

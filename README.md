@@ -15,10 +15,6 @@
 
 **Windows 11 x64 · 5 languages · [Build from source](#build-from-source) · [MIT](./LICENSE)**
 
-## Language
-
-ZipLit follows the Windows display language and supports English, Korean, Japanese, Simplified Chinese, and Traditional Chinese. Other languages fall back to English. Choose **View → Language…** to override the default or select **System default** to follow Windows again. The next File Explorer context menu and compression or extraction window use the same setting.
-
 ## Quick start
 
 | Task | In ZipLit |
@@ -32,9 +28,24 @@ ZipLit follows the Windows display language and supports English, Korean, Japane
 
 <p align="center"><img src="./docs/screenshots/en-create.png" width="490" alt="Four files ready to add to a new ZIP"></p>
 
-Review the files and choose **Choose save location**. Track progress or cancel the job in the status bar at the bottom of the window.
+Review the files and click **Choose save location**. Track progress or cancel the job in the status bar at the bottom of the window.
 
 ![Status bar with file count, bytes processed, progress, and a Cancel button](./docs/screenshots/en-progress.png)
+
+## Settings
+
+Open **View → Settings…** or press **Ctrl+,**. ZipLit follows Windows by default and supports English, Korean, Japanese, Simplified Chinese, and Traditional Chinese. Other languages fall back to English. Changes to **Language** also apply the next time you open the File Explorer menu or its progress window.
+
+- **General** lets you turn off recent archive history, choose fast compression or storage without compression, and set where the extraction dialog opens. It starts in the archive’s folder by default.
+- **Performance** starts in **Balanced** mode. Choose **Low load** to keep working on other tasks or **High performance** to use up to four workers.
+- **Advanced** lets you adjust the thread limit, CPU and disk controls, and ZIP input buffer. Choosing a preset resets these overrides. Performance settings apply to new jobs started in the app.
+
+<details>
+<summary>Show settings</summary>
+
+![General settings with extraction options and the performance slider set to Balanced](./docs/screenshots/en-settings.png)
+
+</details>
 
 ## Smart Extract in File Explorer
 
@@ -90,7 +101,7 @@ Add-AppxPackage -Register (Resolve-Path .\target\windows-package\layout\AppxMani
 
 ## Contribute a translation
 
-Edit the [shared translations](./locales.json). To add a language, copy the English object under a new language tag. Translate the values, keeping the Korean keys and any leading or trailing spaces intact. Set `_name` to the native language name and `_windows` to space-separated lowercase hexadecimal Windows language IDs. Four-digit IDs take precedence over two-digit primary IDs. Run the tests and build above, then check the language in the View menu.
+Edit the [shared translations](./locales.json). To add a language, copy the English object under a new language tag. Translate the values, keeping the Korean keys and any leading or trailing spaces intact. Set `_name` to the native language name and `_windows` to space-separated lowercase hexadecimal Windows language IDs. Four-digit IDs take precedence over two-digit primary IDs. Run the tests and build above, then check the language in Settings.
 
 ## Feedback and license
 

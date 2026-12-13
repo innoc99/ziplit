@@ -35,7 +35,7 @@ pub(super) fn icon(id: u16, size: i32) -> HICON {
     }
 }
 
-fn high_contrast() -> bool {
+pub(super) fn high_contrast() -> bool {
     let mut settings = HIGHCONTRASTW {
         cbSize: size_of::<HIGHCONTRASTW>() as u32,
         ..Default::default()

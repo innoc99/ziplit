@@ -1,4 +1,6 @@
-import { t, items, language, locale, names, preference } from "./language.js";
+import { t, items, language, locale, preference } from "./language.js";
+import Settings from "./Settings.jsx";
+import { initialFolder, jobOptions, loadPreferences } from "./preferences.js";
 import About from "./About.jsx";
 import brandIcon from "../../package/Assets/Square44x44Logo.png";
 import React, { useEffect, useMemo, useRef, useState } from "react";
@@ -72,6 +74,11 @@ function IconButton({ icon: Icon, label, variant = "ghost", ...props }) {
 
 function App() {
   const [chosen, setChosen] = useState(preference);
+  const [prefs, setPrefs] = useState(loadPreferences);
+  function updatePreferences(patch) {
+    try { setPrefs(keep("preferences", { ...prefs, ...patch })); }
+    catch { setError(t("설정 저장 실패")); }
+  }
   const places = getPlaces();
   const changingLanguage = useRef(false);
   async function chooseLanguage(code) {
@@ -82,7 +89,6 @@ function App() {
       setChosen(selected);
       if (collection) setPath(getPlaces().find(([k]) => k === where.place)[1]);
       setNotice("");
-      setDialog(null);
     } catch {
       setError(t("설정 저장 실패"));
     } finally {
@@ -96,6 +102,7 @@ function App() {
     [sort, setSort] = useState({ key: "name", asc: true });
   const [selection, setSelection] = useState(new Set()),
     [busy, setBusy] = useState(false),
+    [cancelling, setCancelling] = useState(false),
     [loading, setLoading] = useState(true),
     [progress, setProgress] = useState(null),
     [jobLabel, setJobLabel] = useState(""),
@@ -164,6 +171,7 @@ function App() {
   }
   const canExtract = (archive && !selection.has(null)) || picked?.archive;
   function remember(entry) {
+    if (!loadPreferences().recent) return;
     setRecent((old) =>
       keep(
         "recent",
@@ -293,6 +301,7 @@ function App() {
         source,
         destination,
         items,
+        options: jobOptions(prefs),
       });
       setProgress(current => ({ ...current, percent: 100 }));
       await Promise.all([
@@ -304,20 +313,29 @@ function App() {
       setError(String(e));
     } finally {
       job.current = false;
+      setCancelling(false);
       setBusy(false);
       setProgress(null);
     }
   }
+  async function cancelJob() {
+    if (!job.current || cancelling || progress?.percent === 100) return;
+    setCancelling(true);
+    try { await invoke("cancel_job"); }
+    catch (error) { setCancelling(false); throw error; }
+  }
   async function extract(members) {
     const source = archive ? listing.path : picked?.target;
     if (!source || job.current) return;
-    // 최근 항목에서도 원본 경로를 쓰고 드라이브 루트의 구분자를 유지해요.
-    const parent = source.slice(0, Math.max(source.lastIndexOf("/"), source.lastIndexOf("\\")) + 1);
     const dir = await open({
       directory: true,
-      defaultPath: parent || undefined,
+      defaultPath: initialFolder(source, prefs.folder),
       title: t("압축을 풀 위치 선택"),
     });
+    if (dir && prefs.folder === "last") {
+      try { localStorage.setItem("lastFolder", dir); }
+      catch { setError(t("설정 저장 실패")); }
+    }
     if (dir)
       await work(
         "extract",
@@ -389,6 +407,11 @@ function App() {
     },
     key: (e) => {
       if (dialog || error || e.defaultPrevented || e.target.closest?.('[role="menu"], [role="menubar"]')) return;
+      if (e.ctrlKey && e.key === "," && !job.current) {
+        e.preventDefault();
+        setDialog("settings");
+        return;
+      }
       if (e.key === "Escape" && preview && !job.current) {
         setSelection(new Set());
         document.querySelector('[role="listbox"]')?.focus();
@@ -396,7 +419,7 @@ function App() {
       }
       if (e.key === "Escape" && job.current) {
         e.preventDefault();
-        report(() => invoke("cancel_job"))();
+        report(cancelJob)();
         return;
       }
       if (e.ctrlKey && e.key.toLowerCase() === "l") {
@@ -482,7 +505,7 @@ function App() {
       { label: t("즐겨찾기 전환"), disabled: !picked && !listing.path, run: favorite },
     ] },
     { key: "v", label: t("보기"), items: [
-      { label: locale === "en" ? "Language…" : t("언어") + " / Language…", disabled: busy, run: () => setDialog("language") }, null,
+      { label: t("설정…"), shortcut: "Ctrl+,", disabled: busy, run: () => setDialog("settings") }, null,
       ...places.map(([key, label]) => ({ label, run: () => navigate({ place: key }) })), null,
       { label: t("위치 입력"), shortcut: "Ctrl+L", run: () => { address.current?.focus(); address.current?.select(); } },
       { label: t("새로 고침"), shortcut: "F5", run: () => navigate(where, { refresh: true }) },
@@ -599,6 +622,8 @@ function App() {
             onSort={(key) =>
               setSort((s) => ({ key, asc: s.key === key ? !s.asc : true }))
             }
+            emptyIcon={query ? Search : where.place === "recent" ? History :
+              where.place === "favorites" ? Star : where.place === "home" ? Download : Folder}
             empty={
               query
                 ? t("검색 결과가 없어요.")
@@ -619,6 +644,7 @@ function App() {
         </article>
       </div>
       <footer>
+        {!busy && <>
         <List />
         {archive && <><span>{listing.path.split(".").pop().toUpperCase()}</span><i /></>}
         <span>{items(rows.length)}</span>
@@ -626,23 +652,22 @@ function App() {
         <span>
           {selected.length ? selected.length + t("개 선택") : t("선택 안 함")}
         </span>
+        </>}
         <span className="message" role="status" title={notice}>
           {busy
-            ? jobLabel + " · " +
-              (progress?.files ?? 0) +
-              t("개 · ") +
-              bytes(progress?.bytes ?? 0)
+            ? (cancelling ? t("취소하는 중…") : jobLabel)
             : notice}
         </span>
         {busy && <>
+          <span className="processed">{items(progress?.files ?? 0)} · {bytes(progress?.bytes ?? 0)}</span>
           <progress aria-label={jobLabel} max={100} value={progress?.percent ?? 0} />
           <span className="percentage">{progress?.percent ?? 0}%</span>
-          <Button disabled={progress?.percent === 100} onClick={report(() => invoke("cancel_job"))}>{t("취소")}</Button>
+          <Button disabled={cancelling || progress?.percent === 100} onClick={report(cancelJob)}>{t("취소")}</Button>
         </>}
-        <span className="total">
+        {!busy && <span className="total">
           <Database />
           {t("전체")} {bytes(total)}
-        </span>
+        </span>}
       </footer>
       {error && (
         <Modal title={t("작업을 마치지 못했어요")} onClose={() => setError("")}>
@@ -652,16 +677,9 @@ function App() {
           </Button>
         </Modal>
       )}
-      {dialog === "language" && !error && (
-        <Modal title={t("언어")} onClose={() => setDialog(null)}>
-          <div className="language-list">
-            {Object.entries({auto: t("자동"), ...names}).map(([code, name]) =>
-              <Button key={code} aria-pressed={chosen === code} lang={code === "auto" ? locale : code}
-                onClick={() => chooseLanguage(code)}>
-                {name} {chosen === code && "✓"}
-              </Button>)}
-          </div>
-        </Modal>
+      {dialog === "settings" && !error && (
+        <Settings value={prefs} update={updatePreferences} chosen={chosen}
+          chooseLanguage={chooseLanguage} onClose={() => setDialog(null)} />
       )}
       {dialog === "about" && !error && (
         <About onClose={() => setDialog(null)} />
@@ -672,13 +690,12 @@ function App() {
             {t("압축 파일을 열거나 파일과 폴더를 끌어다 놓아 새 ZIP을 만들어요.")}{" "}
             {t("목록에서 Ctrl 또는 Shift로 여러 항목을 선택할 수 있어요.")}
           </p>
-          <p>
-            {t("파일 검색")}　Ctrl+F
-            <br />
-            {t("압축 열기")}　Ctrl+O
-            <br />
-            {t("상위 폴더")}　Alt+↑
-          </p>
+          <dl className="shortcuts">
+            {[[t("파일 검색"), "Ctrl+F"], [t("압축 열기"), "Ctrl+O"],
+              [t("상위 폴더"), "Alt+↑"], [t("설정"), "Ctrl+,"]].map(([name, keys]) => (
+              <div key={keys}><dt>{name}</dt><dd><kbd>{keys}</kbd></dd></div>
+            ))}
+          </dl>
         </Modal>
       )}
       {dialog === "create" && !error && (
@@ -693,13 +710,16 @@ function App() {
               {t("폴더 추가")}
             </Button>
           </div>
+          {!draft.length && <p className="draft-empty">
+            <FilePlus2 aria-hidden="true" />{t("압축할 파일이나 폴더를 추가해 주세요.")}
+          </p>}
           <ul className="draft">
             {draft.map((p) => (
               <li key={p}>
                 <span title={p}>{basename(p)}</span>
                 <IconButton
                   icon={Trash2}
-                  variant="outline"
+                  variant="ghost"
                   label={t("목록에서 제거")}
                   onClick={() => setDraft((old) => old.filter((x) => x !== p))}
                 />

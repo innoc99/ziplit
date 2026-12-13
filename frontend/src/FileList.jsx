@@ -54,6 +54,7 @@ export default function FileList({
   archive,
   loading,
   empty,
+  emptyIcon: EmptyIcon,
   locationKey,
 }) {
   const rows = useMemo(() => parentAction
@@ -212,7 +213,10 @@ export default function FileList({
           })}
         </div>
         {!files.length && (
-          <p className="empty">{loading ? t("목록을 읽는 중…") : empty}</p>
+          <p className="empty" role="status">
+            {!loading && EmptyIcon && <EmptyIcon aria-hidden="true" />}
+            {loading ? t("목록을 읽는 중…") : empty}
+          </p>
         )}
       </div>
     </section>

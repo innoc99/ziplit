@@ -20,13 +20,14 @@ pub(super) fn write(
     file: File,
     inputs: &[Input],
     cancel: &AtomicBool,
+    policy: balance::Performance,
     mut progress: impl FnMut(usize, u64),
 ) -> Result<(usize, u64)> {
     let mut zip = ZipArchiveWriter::new(BufWriter::with_capacity(BUFFER, file));
     let mut count = 0;
     let mut bytes = 0;
     let mut buffer = vec![0; BUFFER];
-    let mut budget = balance::Budget::new(2);
+    let mut budget = balance::Budget::new(policy.zip_limit(BLOCK), policy);
     for input in inputs {
         check_cancel(cancel)?;
         if input.directory {

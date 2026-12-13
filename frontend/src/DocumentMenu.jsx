@@ -66,7 +66,7 @@ export default function DocumentMenu({ groups, disabled }) {
     onValueChange={setValue}>
     {groups.map(({ key, label, items }) => <Menu.Menu key={key} value={key}>
       <Menu.Trigger data-key={key} aria-keyshortcuts={"Alt+" + key.toUpperCase()}>{label}{hints && <span>(<u>{key.toUpperCase()}</u>)</span>}</Menu.Trigger>
-      <Menu.Portal><Menu.Content className="menu" align="start" sideOffset={0}
+      <Menu.Portal><Menu.Content className="menu" align="start" sideOffset={3} collisionPadding={6}
         onOpenAutoFocus={event => {
           if (accessKey.current !== key) return;
           accessKey.current = null;

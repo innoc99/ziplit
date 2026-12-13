@@ -160,6 +160,14 @@ struct Progress {
     bytes: u64,
 }
 
+#[derive(serde::Deserialize, Default)]
+#[serde(default)]
+struct JobOptions {
+    stored: bool,
+    reveal: bool,
+    performance: archive::Performance,
+}
+
 #[tauri::command]
 async fn perform_job(
     app: AppHandle,
@@ -167,6 +175,7 @@ async fn perform_job(
     source: Option<PathBuf>,
     destination: PathBuf,
     items: Vec<String>,
+    options: Option<JobOptions>,
 ) -> Result<PathBuf, String> {
     let cancel = Arc::new(AtomicBool::new(false));
     {
@@ -194,25 +203,40 @@ async fn perform_job(
                 last = Instant::now();
             }
         };
+        let options = options.unwrap_or_default();
         let summary = match kind.as_str() {
-            "create" => archive::create_with_progress(
+            "create" => archive::create_configured(
                 &destination,
                 &items.into_iter().map(PathBuf::from).collect::<Vec<_>>(),
-                Method::Fast,
+                if options.stored {
+                    Method::Stored
+                } else {
+                    Method::Fast
+                },
                 &cancel,
+                options.performance,
                 progress,
             )?,
-            "extract" => archive::extract_with_progress(
+            "extract" => archive::extract_configured(
                 source
                     .as_deref()
                     .ok_or_else(|| anyhow::anyhow!("압축 파일을 선택해 주세요."))?,
                 &items,
                 Destination::Named(&destination),
                 &cancel,
+                options.performance,
                 progress,
             )?,
             _ => anyhow::bail!("알 수 없는 작업이에요."),
         };
+        if options.reveal && kind == "extract" && summary.path.is_dir() {
+            // 폴더 열기 실패가 완료된 압축 풀기를 실패로 바꾸지 않아요.
+            if let Some(root) = std::env::var_os("SystemRoot") {
+                let _ = std::process::Command::new(PathBuf::from(root).join("explorer.exe"))
+                    .arg(&summary.path)
+                    .spawn();
+            }
+        }
         Ok(summary.path)
     })
     .await;

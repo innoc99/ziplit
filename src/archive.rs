@@ -18,6 +18,7 @@ type Reader = ZipArchive<BufReader<File>>;
 mod korean;
 pub(crate) use korean::egg_first_volume;
 mod balance;
+pub use balance::Performance;
 mod fast_zip;
 mod preview;
 mod small_files;
@@ -500,6 +501,24 @@ pub fn extract_with_progress(
     selected: &[String],
     destination: Destination<'_>,
     cancel: &AtomicBool,
+    notify: impl FnMut(usize, u64, u8),
+) -> Result<Summary> {
+    extract_configured(
+        archive,
+        selected,
+        destination,
+        cancel,
+        Performance::default(),
+        notify,
+    )
+}
+
+pub fn extract_configured(
+    archive: &Path,
+    selected: &[String],
+    destination: Destination<'_>,
+    cancel: &AtomicBool,
+    policy: Performance,
     mut notify: impl FnMut(usize, u64, u8),
 ) -> Result<Summary> {
     notify(0, 0, 0);
@@ -656,7 +675,7 @@ pub fn extract_with_progress(
             .take(64)
             .count()
             == 64;
-    let mut budget = balance::Budget::new(if batch_small { 4 } else { 1 });
+    let mut budget = balance::Budget::new(if batch_small { 4 } else { 1 }, policy);
     let mut pending = planned.into_iter().peekable();
     while let Some(entry) = pending.next() {
         if batch_small && small_files::eligible(&entry) {
@@ -854,7 +873,25 @@ pub fn create_with_progress(
     cancel: &AtomicBool,
     notify: impl FnMut(usize, u64, u8),
 ) -> Result<Summary> {
-    create_zip(target, sources, method, cancel, notify, false)
+    create_configured(
+        target,
+        sources,
+        method,
+        cancel,
+        Performance::default(),
+        notify,
+    )
+}
+
+pub fn create_configured(
+    target: &Path,
+    sources: &[PathBuf],
+    method: Method,
+    cancel: &AtomicBool,
+    policy: Performance,
+    notify: impl FnMut(usize, u64, u8),
+) -> Result<Summary> {
+    create_zip(target, sources, method, cancel, notify, false, policy)
 }
 
 pub fn create_beside(
@@ -899,6 +936,7 @@ pub fn create_beside_with_suffix(
         cancel,
         notify,
         true,
+        Performance::default(),
     )
 }
 
@@ -909,6 +947,7 @@ fn create_zip(
     cancel: &AtomicBool,
     mut notify: impl FnMut(usize, u64, u8),
     number_collisions: bool,
+    policy: Performance,
 ) -> Result<Summary> {
     notify(0, 0, 0);
     ensure!(
@@ -947,7 +986,7 @@ fn create_zip(
         &mut notify,
     );
     let (count, bytes) = if balanced {
-        fast_zip::write(file, &inputs, cancel, &mut progress)?
+        fast_zip::write(file, &inputs, cancel, policy, &mut progress)?
     } else {
         write_standard(file, inputs, method, cancel, &mut progress)?
     };

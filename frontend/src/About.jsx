@@ -15,7 +15,7 @@ function formatBuild(seconds) {
   return kst + " KST";
 }
 
-export default function About({ onClose }) {
+export function AboutContent({ onClose }) {
   const [builtAt, setBuiltAt] = useState(t("확인 중…"));
   const [showLicense, setShowLicense] = useState(false);
   useEffect(() => {
@@ -24,7 +24,7 @@ export default function About({ onClose }) {
   }, []);
 
   return (
-    <Modal title={t("ZipLit에 대하여")} onClose={onClose}>
+    <>
       {showLicense ? (
         <section className="license-text" tabIndex={0} aria-label={t("라이선스 원문")}>
           <h3>ZipLit · AgentLit</h3>
@@ -52,8 +52,13 @@ export default function About({ onClose }) {
         <Button variant="ghost" onClick={() => setShowLicense(!showLicense)}>
           {showLicense ? t("제품 정보") : t("라이선스 보기")}
         </Button>
-        <Button variant="default" onClick={onClose}>{t("확인")}</Button>
+        {onClose && <Button variant="default" onClick={onClose}>{t("확인")}</Button>}
       </div>
-    </Modal>
+    </>
   );
+}
+export default function About({ onClose }) {
+  return <Modal title={t("ZipLit에 대하여")} onClose={onClose}>
+    <AboutContent onClose={onClose} />
+  </Modal>;
 }
