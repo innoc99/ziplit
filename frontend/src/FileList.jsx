@@ -1,4 +1,5 @@
 import { t, locale } from "./language.js";
+import { Thumbnail } from "./Thumbnail.jsx";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Folder, File, FileText, Image, Sheet, ChevronUp, ChevronDown, FolderUp, LogOut } from "lucide-react";
 
@@ -49,6 +50,12 @@ export default function FileList({
   select,
   setSelection,
   activate,
+  dragOut,
+  onContext,
+  grid,
+  thumbnails,
+  source,
+  showPaths,
   sort,
   onSort,
   archive,
@@ -60,26 +67,28 @@ export default function FileList({
   const rows = useMemo(() => parentAction
     ? [{ target: null, name: parentAction === "exit" ? t("압축 파일 밖으로") : t("상위 폴더"), navigation: parentAction }, ...files]
     : files, [files, parentAction]);
+  const gesture = useRef(null), suppressClick = useRef(false);
   const viewport = useRef(null),
     anchor = useRef();
   const [cursor, setCursor] = useState();
   const listId = React.useId();
   const [top, setTop] = useState(0),
-    [height, setHeight] = useState(500);
+    [height, setHeight] = useState(500), [width, setWidth] = useState(500);
+  const across = grid ? Math.max(1, Math.floor(width / 112)) : 1;
+  const rowHeight = grid ? 88 : 30;
   useEffect(() => {
-    const obs = new ResizeObserver(([e]) => setHeight(e.contentRect.height));
+    const obs = new ResizeObserver(([e]) => {setHeight(e.contentRect.height); setWidth(e.contentRect.width);});
     obs.observe(viewport.current);
     return () => obs.disconnect();
   }, []);
   useEffect(() => {
     const restored = rows.findIndex((row) => row.target !== null && selected.has(rowId(row)));
-    viewport.current.scrollTop = restored >= 0 ? Math.max(0, restored * 30 - viewport.current.clientHeight / 2) : 0;
+    viewport.current.scrollTop = restored >= 0 ? Math.max(0, Math.floor(restored / across) * rowHeight - viewport.current.clientHeight / 2) : 0;
     anchor.current = restored >= 0 ? rowId(rows[restored]) : undefined;
     setCursor(anchor.current);
-  }, [locationKey]);
-  const rowHeight = 30,
-    first = Math.max(0, Math.min(rows.length, Math.floor(top / rowHeight) - 5)),
-    end = Math.min(rows.length, Math.ceil((top + height) / rowHeight) + 5);
+  }, [locationKey, grid]);
+  const first = Math.min(rows.length, Math.max(0, Math.floor(top / rowHeight) - 2) * across);
+  const end = Math.min(rows.length, (Math.ceil((top + height) / rowHeight) + 2) * across);
   const cursorIndex = useMemo(() => cursor === undefined ? -1 : rows.findIndex((row) => rowId(row) === cursor), [cursor, rows]);
   const activeIndex = cursorIndex >= 0 ? cursorIndex : 0;
   function choose(i, e = {}) {
@@ -113,11 +122,19 @@ export default function FileList({
       else activate(rows[i]);
       return;
     }
+    if ((e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) && rows[i] && !rows[i].navigation) {
+      e.preventDefault();
+      const rect = document.getElementById(listId + "-" + i)?.getBoundingClientRect();
+      onContext(rows[i], rect?.left ?? 0, rect?.bottom ?? 0);
+      return;
+    }
     let next =
       e.key === "ArrowDown"
-        ? Math.min(i + 1, rows.length - 1)
+        ? Math.min(i + across, rows.length - 1)
         : e.key === "ArrowUp"
-          ? Math.max(0, i - 1)
+          ? Math.max(0, i - across)
+          : grid && e.key === "ArrowRight" ? Math.min(i + 1, rows.length - 1)
+          : grid && e.key === "ArrowLeft" ? Math.max(0, i - 1)
           : e.key === "Home"
             ? 0
             : e.key === "End"
@@ -126,7 +143,7 @@ export default function FileList({
     if (next == null || !rows[next]) return;
     e.preventDefault();
     choose(next, e);
-    const y = next * rowHeight,
+    const y = Math.floor(next / across) * rowHeight,
       el = viewport.current;
     if (y < el.scrollTop) el.scrollTop = y;
     else if (y + rowHeight > el.scrollTop + height)
@@ -141,7 +158,7 @@ export default function FileList({
   ];
   return (
     <section
-      className={"files " + (archive ? "inside" : "")}
+      className={"files " + (archive ? "inside " : "") + (grid ? "icon-view" : "")}
       aria-label={t("파일 목록")}
     >
       <div className="columns">
@@ -164,10 +181,11 @@ export default function FileList({
         aria-activedescendant={activeIndex >= first && activeIndex < end ? listId + "-" + activeIndex : undefined}
         tabIndex={0}
         ref={viewport}
+        onContextMenu={e=>{if (!e.target.closest(".file-row")) {e.preventDefault();onContext(null,e.clientX,e.clientY);}}}
         onScroll={(e) => setTop(e.currentTarget.scrollTop)}
         onKeyDown={keyboard}
       >
-        <div style={{ height: rows.length * rowHeight, position: "relative" }}>
+        <div style={{ height: Math.ceil(rows.length / across) * rowHeight, position: "relative" }}>
           {rows.slice(first, end).map((r, offset) => {
             const i = first + offset;
             return (
@@ -180,8 +198,34 @@ export default function FileList({
                 title={r.navigation ? r.name : undefined}
                 aria-selected={selected.has(rowId(r))}
                 className={"file-row " + (i % 2 ? "stripe" : "")}
-                style={{ top: i * rowHeight, height: rowHeight }}
+                style={{ top: Math.floor(i / across) * rowHeight, height: rowHeight,
+                  ...(grid ? {left:(i % across) * 100 / across + "%", width:100 / across + "%"} : {}) }}
+                onContextMenu={e => {
+                  if (r.navigation) return;
+                  e.preventDefault();
+                  onContext(r, e.clientX, e.clientY);
+                }}
+                onPointerDown={e => {
+                  suppressClick.current = false;
+                  gesture.current = null;
+                  if (!dragOut || r.navigation || e.button !== 0 || e.pointerType !== "mouse") return;
+                  gesture.current = { x: e.clientX, y: e.clientY, id: e.pointerId };
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                }}
+                onPointerMove={e => {
+                  const g = gesture.current;
+                  if (!g || g.id !== e.pointerId || !(e.buttons & 1) || Math.max(Math.abs(e.clientX-g.x), Math.abs(e.clientY-g.y)) < 5) return;
+                  gesture.current = null;
+                  suppressClick.current = true;
+                  e.currentTarget.releasePointerCapture(e.pointerId);
+                  const group = selected.has(rowId(r)) ? files.filter(f => selected.has(rowId(f))) : [r];
+                  if (!selected.has(rowId(r))) choose(i);
+                  dragOut(group.map(f => f.target));
+                }}
+                onPointerUp={() => { gesture.current = null; }}
+                onPointerCancel={() => { gesture.current = null; }}
                 onClick={(e) => {
+                  if (suppressClick.current) { suppressClick.current = false; return; }
                   viewport.current.focus();
                   if (r.navigation === "exit") {
                     if (e.detail < 2) onUp();
@@ -197,9 +241,10 @@ export default function FileList({
                     {r.navigation === "exit" ? <LogOut size={18} /> : <><FolderUp size={18} /><span>..</span></>}
                   </span>
                 ) : <>
-                <span className="file-name" title={r.name}>
-                  <FileIcon row={r} />
-                  <span>{r.name}</span>
+                <span className="file-name" title={showPaths ? r.target : r.name}>
+                  {archive && thumbnails && r.view === "image" && r.size != null && r.size <= 4 * 1024 * 1024
+                    ? <Thumbnail key={source+"|"+r.target} source={source} row={r}><FileIcon row={r} /></Thumbnail> : <FileIcon row={r} />}
+                  <span>{showPaths ? r.target : r.name}</span>
                 </span>
                 <span className="col-kind">{fileKind(r)}</span>
                 <span className="col-size">{bytes(r.size)}</span>

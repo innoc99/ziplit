@@ -11,6 +11,7 @@ macro_rules! tw {
 }
 mod password;
 mod progress;
+mod shell_theme;
 mod task_form;
 
 use std::cell::RefCell;
@@ -415,7 +416,25 @@ fn open_place(owner: HWND, place: Place) {
 unsafe extern "system" fn progress_proc(owner: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     unsafe {
         match msg {
-            WM_CREATE => progress::create(owner),
+            WM_CREATE => {
+                let result = progress::create(owner);
+                if result == 0 {
+                    shell_theme::apply(owner, &[IDCANCEL]);
+                }
+                result
+            }
+            WM_SETTINGCHANGE | WM_THEMECHANGED | WM_ACTIVATE if msg != WM_ACTIVATE || wp & 0xffff != 0 => {
+                shell_theme::apply(owner, &[IDCANCEL]);
+                DefWindowProcW(owner, msg, wp, lp)
+            }
+            WM_ERASEBKGND if shell_theme::dark() => {
+                let dc = wp as HDC;
+                let mut rect = RECT::default();
+                GetClientRect(owner, &mut rect);
+                FillRect(dc, &rect, shell_theme::brush(dc, false));
+                1
+            }
+            WM_CTLCOLORSTATIC if shell_theme::dark() => shell_theme::brush(wp as HDC, false) as isize,
             WM_CTLCOLORSTATIC => {
                 SetBkColor(wp as HDC, GetSysColor(COLOR_WINDOW));
                 SetTextColor(wp as HDC, GetSysColor(COLOR_WINDOWTEXT));
@@ -1321,11 +1340,11 @@ fn create_archive(owner: HWND, paths: Vec<PathBuf>) {
             })
         })
         .unwrap_or_else(default_folder);
-    let mut name = paths
+    let source_name = paths
         .first()
         .and_then(|path| path.file_name())
-        .unwrap_or(crate::messages::t("새 압축").as_ref())
-        .to_os_string();
+        .map(ziplit::archive::normalized_leaf);
+    let mut name = source_name.unwrap_or_else(|| crate::messages::t("새 압축").into());
     name.push(".zip");
     if let Some(output) = task_form::ask(
         owner,

@@ -3,7 +3,7 @@ use anyhow::{Context, Result, ensure};
 use std::{fs, os::windows::ffi::OsStrExt};
 use tauri::ipc::Response;
 
-fn current_index(state: &Desktop, source: &Path) -> Result<Arc<Index>> {
+pub(super) fn current_index(state: &Desktop, source: &Path) -> Result<Arc<Index>> {
     state
         .index
         .lock()
@@ -225,12 +225,36 @@ pub(super) async fn open_entry(
             com >= 0 || com == windows_sys::Win32::Foundation::RPC_E_CHANGED_MODE,
             "Windows 연결 프로그램을 준비할 수 없어요. ({com:#x})"
         );
+        let tracking = if index.editable() {
+            Some(entries::OpenCopy {
+                source,
+                member,
+                revision: index.revision.clone(),
+                path: path.clone(),
+                digest: entries::digest(&path)?,
+            })
+        } else {
+            None
+        };
         let launched = launch_document(&path, &wide);
         if com >= 0 {
             unsafe { CoUninitialize() };
         }
         let result = launched?;
         if result == OpenResult::Opened {
+            if let Some(copy) = tracking {
+                let token = dir
+                    .path()
+                    .file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .into_owned();
+                app.state::<Desktop>()
+                    .copies
+                    .lock()
+                    .unwrap()
+                    .insert(token, copy);
+            }
             if protected {
                 app.state::<Desktop>()
                     .protected_copies

@@ -127,7 +127,7 @@ impl ArchiveSet {
                 stem
             };
             return Ok(Self {
-                stem: stem.to_owned(),
+                stem: icu_normalizer::ComposingNormalizer::new_nfc().normalize(stem).into_owned(),
                 first,
                 kind,
                 parts: Vec::new(),
@@ -160,7 +160,7 @@ impl ArchiveSet {
                 first: path.to_owned(),
                 parts: Vec::new(),
                 kind,
-                stem: stem.to_owned(),
+                stem: icu_normalizer::ComposingNormalizer::new_nfc().normalize(stem).into_owned(),
             });
         };
 
@@ -210,8 +210,16 @@ impl ArchiveSet {
             first: parts[0].clone(),
             kind,
             parts,
-            stem: stem.to_owned(),
+            stem: icu_normalizer::ComposingNormalizer::new_nfc().normalize(stem).into_owned(),
         })
+    }
+
+    pub fn sources(&self) -> &[PathBuf] {
+        if self.parts.is_empty() { std::slice::from_ref(&self.first) } else { &self.parts }
+    }
+
+    pub fn tracks_all_sources(&self) -> bool {
+        !matches!(self.kind, Format::Alz | Format::Egg)
     }
 
     pub fn plain_zip(&self) -> bool {

@@ -96,11 +96,6 @@ pub(super) fn create(owner: HWND) -> LRESULT {
             SendMessageW(child, WM_SETFONT, fonts[usize::from(bold)] as usize, 0);
             if id == PROGRESS {
                 SendMessageW(child, PBM_SETRANGE32, 0, 100);
-                if !appearance::high_contrast() {
-                    SetWindowTheme(child, w!(""), w!(""));
-                    SendMessageW(child, PBM_SETBARCOLOR, 0, 0xd66b09);
-                    SendMessageW(child, PBM_SETBKCOLOR, 0, 0xede8e8);
-                }
             }
         }
     }
@@ -189,6 +184,19 @@ fn hidden_progress_controls() {
         );
         assert!(!owner.is_null());
         assert_eq!(create(owner), 0);
+        use shell_theme::Palette;
+        for (palette, fill) in [
+            (Palette::Dark, 0xffc28a),
+            (Palette::Light, 0xd66b09),
+            (Palette::HighContrast, CLR_DEFAULT as u32),
+        ] {
+            shell_theme::apply_palette(owner, &[IDCANCEL], palette);
+            assert_eq!(
+                SendDlgItemMessageW(owner, PROGRESS as i32, PBM_GETBARCOLOR, 0, 0) as u32,
+                fill
+            );
+            assert_eq!(shell_theme::dark(), palette == Palette::Dark);
+        }
         let value = |id: usize| read_text(GetDlgItem(owner, id as i32));
         update(owner, "ZIP", 42, 3, 1024, false);
         assert_eq!(value(BRAND), "ZIP");

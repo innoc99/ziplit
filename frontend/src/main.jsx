@@ -1,4 +1,5 @@
 import { t, items, language, locale, preference } from "./language.js";
+import { EditDialog, PropertyDialog, RowMenu, extension } from "./ArchiveTools.jsx";
 import CreateOptions from "./CreateOptions.jsx";
 import Settings from "./Settings.jsx";
 import { initialFolder, jobOptions, loadPreferences } from "./preferences.js";
@@ -73,12 +74,66 @@ function IconButton({ icon: Icon, label, variant = "ghost", ...props }) {
   );
 }
 
-function App() {
+function applyColorMode(mode) {
+  const value = ["system", "dark"].includes(mode) ? mode : "light";
+  document.documentElement.dataset.theme = value;
+  return value;
+}
+
+function App({ initialMode }) {
+  const [colorMode, setColorMode] = useState(initialMode);
+  const [savingColorMode, setSavingColorMode] = useState(false);
+  const themeRevision = useRef(0);
+  const savingTheme = useRef(false);
+  useEffect(() => {
+    let active = true;
+    async function refresh() {
+      const revision = ++themeRevision.current;
+      if (savingTheme.current) return;
+      try {
+        const mode = await invoke("color_mode");
+        if (active && revision === themeRevision.current) setColorMode(applyColorMode(mode));
+      } catch { /* 다음 포커스에서 다시 읽어요. */ }
+    }
+    window.addEventListener("focus", refresh);
+    return () => { active = false; window.removeEventListener("focus", refresh); };
+  }, []);
+  async function changeColorMode(mode) {
+    if (savingTheme.current || mode === colorMode) return;
+    ++themeRevision.current;
+    savingTheme.current = true;
+    setSavingColorMode(true);
+    try {
+      await invoke("set_color_mode", { mode });
+      setColorMode(applyColorMode(mode));
+    } catch {
+      setError(t("설정 저장 실패"));
+    } finally {
+      savingTheme.current = false;
+      setSavingColorMode(false);
+    }
+  }
   const [chosen, setChosen] = useState(preference);
   const [prefs, setPrefs] = useState(loadPreferences);
   function updatePreferences(patch) {
     try { setPrefs(keep("preferences", { ...prefs, ...patch })); }
     catch { setError(t("설정 저장 실패")); }
+  }
+  const [includeMac, setIncludeMac] = useState(false);
+  const savingMac = useRef(false);
+  useEffect(() => { invoke("mac_metadata_setting").then(setIncludeMac).catch(e => setError(String(e))); }, []);
+  async function changeMac(include) {
+    if (savingMac.current) return;
+    savingMac.current = true;
+    try {
+      await invoke("save_mac_metadata_setting", {include});
+      setIncludeMac(include);
+      if (archive) {
+        const member = !include && listing.member.split("/").includes("__MACOSX") ? "" : listing.member;
+        await navigate({path:listing.path, member}, {refresh:true});
+      }
+    } catch (e) { setError(String(e)); }
+    finally { savingMac.current = false; }
   }
   const places = getPlaces();
   const changingLanguage = useRef(false);
@@ -113,6 +168,8 @@ function App() {
     [draft, setDraft] = useState([]),
     [recent, setRecent] = useState(() => read("recent")),
     [favorites, setFavorites] = useState(() => read("favorites"));
+  const [receipt,setReceipt] = useState(null);
+  const readyDrag = useRef(null);
   const nav = useRef({ entries: [], at: -1 }),
     request = useRef(0),
     job = useRef(false),
@@ -121,16 +178,32 @@ function App() {
     live = useRef({});
   const collection = ["recent", "favorites"].includes(where.place),
     currentLabel = places.find(([k]) => k === where.place)?.[1];
+  const [flat, setFlat] = useState(false), [ext, setExt] = useState("");
+  const [grid, setGrid] = useState(false), [thumbnails, setThumbnails] = useState(true);
+  const [deepRows, setDeepRows] = useState(null), [context, setContext] = useState(null);
+  const tracked = useRef(new Set()), skippedChanges = useRef(new Set());
+  const deep = listing.archive && !collection && (flat || Boolean(query.trim()));
+  const scopeFolder = flat ? "" : listing.member;
+  useEffect(() => {
+    let active = true;
+    setDeepRows(null);
+    if (deep) invoke("archive_entries", {source:listing.path, folder:scopeFolder || ""}).then(value => {
+      if (active) setDeepRows(value);
+    }).catch(e => {if (active) setError(String(e));});
+    return () => { active = false; };
+  }, [deep, scopeFolder, listing]);
   const raw = collection
     ? where.place === "recent"
       ? recent
       : favorites
-    : listing.rows;
+    : deep ? (deepRows || []) : listing.rows;
+  const searchText = query.trim().normalize("NFC").toLocaleLowerCase();
   const rows = useMemo(
     () =>
       raw
         .filter((r) =>
-          r.name.toLocaleLowerCase().includes(query.toLocaleLowerCase()),
+          (!flat || !listing.archive || !r.directory) && (!ext || (!r.directory && extension(r.name) === ext)) &&
+          r.name.normalize("NFC").toLocaleLowerCase().includes(searchText),
         )
         .sort((a, b) => {
           if (a.directory !== b.directory) return a.directory ? -1 : 1;
@@ -144,7 +217,7 @@ function App() {
                 });
           return sort.asc ? n : -n;
         }),
-    [raw, query, sort, locale],
+    [raw, searchText, flat, ext, listing.archive, sort, locale],
   );
   const selected = rows.filter((r) => selection.has(rowId(r))),
     picked = selected.length === 1 ? selected[0] : null;
@@ -165,6 +238,7 @@ function App() {
     opening.current.add(key);
     try {
       const result = await invoke("open_entry", {source: listing.path, member: row.target, ordinal: row.ordinal, password});
+      if (result === "opened" && listing.editable) tracked.current.add(listing.path);
       if (result === "extractOnly") await extract([row.target]);
     } catch (e) {
       if (e !== "ZIP_PASSWORD_REQUIRED" && e !== "ZIP_PASSWORD_INVALID") throw e;
@@ -185,6 +259,8 @@ function App() {
     );
   }
   async function navigate(dest, { at = null, refresh = false, highlight, password } = {}) {
+    clearDrag();
+    setReceipt(null);
     const id = ++request.current;
     setLoading(true);
     setError("");
@@ -208,6 +284,8 @@ function App() {
         h.entries.push(dest);
         h.at = h.entries.length - 1;
       }
+      setContext(null);
+      if (!refresh) {setFlat(false); setExt("");}
       setWhere(dest);
       setListing(next);
       setPath(
@@ -297,11 +375,12 @@ function App() {
     );
     setNotice(t("즐겨찾기를 변경했어요."));
   }
-  async function work(kind, source, destination, items, password) {
-    if (!destination || job.current) return;
+  async function work(kind, source, destination, items, password, verifyAfter = false, extra = {}) {
+    if (job.current || (kind === "create" ? !destination : !source)) return;
     job.current = true;
     setBusy(true);
-    setJobLabel(kind === "create" ? t("압축 중") : t("압축 푸는 중"));
+    setReceipt(null);
+    setJobLabel(t(({verify:"검사 중",create:"압축 중",edit:"편집 중",apply:"편집 중",convert:"변환 중"})[kind] || "압축 푸는 중"));
     setNotice("");
     setError("");
     setProgress({ files: 0, bytes: 0, percent: 0 });
@@ -312,17 +391,20 @@ function App() {
         source,
         destination,
         items,
-        options: { ...jobOptions(prefs), password },
+        options: { ...jobOptions(prefs), password, verifyAfter, ...extra },
       });
       setProgress(current => ({ ...current, percent: 100 }));
       await Promise.all([
-        kind === "extract" && archive ? null : navigate(where, { refresh: true }),
+        kind === "verify" || (kind === "extract" && archive) ? null : navigate(where, { refresh: true }),
         new Promise(resolve => setTimeout(resolve, 200)),
       ]);
-      setNotice(t("100% 완료 · ") + result);
+      const path = result.path ?? result;
+      setNotice(result.skipped ? t("건너뛴 항목") + " " + result.skipped + " · " + path :
+        kind === "verify" || verifyAfter ? t("무결성 검사 완료") + " · " + basename(path) : t("100% 완료 · ") + path);
+      if (result.receipt) setReceipt({id:result.receipt, source});
     } catch (e) {
-      if (kind === "extract" && (e === "ZIP_PASSWORD_REQUIRED" || e === "ZIP_PASSWORD_INVALID")) {
-        setDialog({ type: "unlock", source, destination, items, invalid: e === "ZIP_PASSWORD_INVALID" });
+      if (["extract","verify","edit","apply","convert"].includes(kind) && (e === "ZIP_PASSWORD_REQUIRED" || e === "ZIP_PASSWORD_INVALID")) {
+        setDialog({ type: "unlock", kind, source, destination, items, extra, invalid: e === "ZIP_PASSWORD_INVALID" });
       } else {
         setError(String(e));
       }
@@ -339,9 +421,11 @@ function App() {
     try { await invoke("cancel_job"); }
     catch (error) { setCancelling(false); throw error; }
   }
-  async function extract(members) {
+  async function extract(members, quickPlace) {
     const source = archive ? listing.path : picked?.target;
     if (!source || job.current) return;
+    const items = archive ? (members ?? selected.filter(r=>r.target).map(r=>r.target)) : [];
+    if (quickPlace) return work("extract",source,null,items,undefined,false,{place:quickPlace});
     const dir = await open({
       directory: true,
       defaultPath: initialFolder(source, prefs.folder),
@@ -351,13 +435,45 @@ function App() {
       try { localStorage.setItem("lastFolder", dir); }
       catch { setError(t("설정 저장 실패")); }
     }
-    if (dir)
-      await work(
-        "extract",
-        source,
-        dir,
-        archive ? (members ?? selected.map((r) => r.target)) : [],
-      );
+    if (dir) setDialog({type:"extract-options",source,dir,items,place:"named",conflict:"rename"});
+  }
+  function clearDrag() {
+    const old = readyDrag.current;
+    readyDrag.current = null;
+    if (old) invoke("discard_drag", {id: old.id}).catch(e => setError(String(e)));
+  }
+  async function dragOut(items, password) {
+    if (job.current || !archive) return;
+    job.current = true;
+    setBusy(true);
+    setJobLabel(t("꺼낼 파일 준비 중"));
+    setNotice("");
+    const navigation = request.current;
+    const key = JSON.stringify([listing.path, listing.member, items]);
+    try {
+      if (readyDrag.current?.key !== key) {
+        clearDrag();
+        const id = crypto.randomUUID();
+        await invoke("prepare_drag", {id, source: listing.path, folder: flat ? "" : listing.member, items, password});
+        if (navigation !== request.current) {
+          await invoke("discard_drag", {id});
+          return;
+        }
+        readyDrag.current = {key,id};
+      }
+      const result = await invoke("start_drag", {id: readyDrag.current.id});
+      if (result === "ready") setNotice(t("준비됐어요. 선택한 항목을 다시 끌어 주세요."));
+      else { readyDrag.current = null; if (result === "copied") setNotice(t("탐색기로 복사했어요.")); }
+    } catch (e) {
+      clearDrag();
+      if (e === "ZIP_PASSWORD_REQUIRED" || e === "ZIP_PASSWORD_INVALID")
+        setDialog({type:"unlock", drag:true, source:listing.path, invalid:e === "ZIP_PASSWORD_INVALID", submit:pass => dragOut(items,pass)});
+      else setError(String(e));
+    } finally {
+      job.current = false;
+      setBusy(false);
+      setCancelling(false);
+    }
   }
   function newArchive(items) {
     if (job.current) return;
@@ -372,13 +488,22 @@ function App() {
     });
     if (paths) setDraft((old) => [...new Set([...old, ...[].concat(paths)])]);
   }
-  async function create(password) {
-    const p = await save({
-      defaultPath:
-        (basename(draft[0]).replace(/\.[^.]+$/, "") || t("새 압축")) + ".zip",
-      filters: [{ name: "ZIP", extensions: ["zip"] }],
+  async function recycleOriginal() {
+    const { id, source } = dialog;
+    setDialog(null);
+    await invoke("recycle_original", { id });
+    setReceipt(null);
+    const destination = archive ? { path: initialFolder(source, "source") } : where;
+    await navigate(destination, { refresh: true });
+    setNotice(t("원본을 휴지통으로 옮겼어요."));
+  }
+  async function create(password, verifyAfter, build) {
+    const ext = build.format === "sfx" ? "exe" : build.format;
+    const p = build.separate ? await open({ directory: true, title: t("저장할 폴더 선택") }) : await save({
+      defaultPath: (basename(draft[0]).normalize("NFC").replace(/\.[^.]+$/, "") || t("새 압축")) + "." + ext,
+      filters: [{ name: ext.toUpperCase(), extensions: [ext] }],
     });
-    if (p) await work("create", null, p, draft, password);
+    if (p) await work("create", null, p, draft, password, verifyAfter, {build});
   }
   function select(id, add) {
     setSelection((prev) => {
@@ -512,14 +637,107 @@ function App() {
   const openFile = { label: t("압축 열기…"), shortcut: "Ctrl+O", run: report(pickArchive) };
   const makeZip = { label: t("새 압축…"), disabled: busy, run: () => newArchive() };
   const unpack = { label: t("압축 풀기…"), disabled: !canExtract || busy, run: report(() => extract()) };
+  const progressLabel = progress?.verifying ? t("검사 중") : jobLabel;
+  const quickExtract = [["beside","현재 폴더에 풀기"],["desktop","바탕화면에 풀기"],["downloads","다운로드에 풀기"]].map(([place,key]) => ({
+    label:t(key), disabled:!canExtract || busy, run:report(()=>extract(undefined,place))
+  }));
+  const verifySource = archive ? listing.path : picked?.archive ? picked.target : null;
+  const verify = { label: t("무결성 검사"), disabled: !verifySource || busy, run: () => work("verify", verifySource, null, []) };
   const findFile = { label: t("파일 찾기"), shortcut: "Ctrl+F", run: () => search.current?.focus() };
+  const editable = archive && listing.editable && !busy;
+  const editJob = edit => work("edit", listing.path, null, [], undefined, false, {edit, revision:listing.revision});
+  function editPrompt(action, title, options = {}) {
+    setDialog({type:"edit",action,title,...options});
+  }
+  async function addEntries(directory) {
+    const result = await open({directory, multiple:true});
+    if (result) return editJob({action:"add", folder:listing.member, sources:[].concat(result)});
+  }
+  async function showProperties(comment = false) {
+    const info = await invoke("archive_properties", {source:listing.path});
+    if (comment) editPrompt("comment","코멘트",{value:info.comment || ""});
+    else setDialog({type:"properties",info});
+  }
+  function showChange(change) {
+    setDialog({type:"edit",action:"apply",title:"외부 수정본 반영",button:"반영",detail:change.member,change});
+  }
+  async function externalChanges(manual) {
+    if (!editable || dialog || (!manual && !tracked.current.has(listing.path))) return;
+    const current = request.current;
+    const changed = await invoke("external_changes",{source:listing.path});
+    if (current !== request.current || job.current) return;
+    const found = changed?.find(c => manual || !skippedChanges.current.has(c.token+c.digest));
+    if (found) showChange(found);
+    else if (manual) setNotice(t("반영할 외부 수정본이 없어요."));
+  }
+  useEffect(() => {
+    const focus = report(() => externalChanges(false));
+    window.addEventListener("focus", focus);
+    return () => window.removeEventListener("focus", focus);
+  }, [listing, dialog, busy]);
+  function closeEdit() {
+    if (dialog.change) skippedChanges.current.add(dialog.change.token+dialog.change.digest);
+    setDialog(null);
+  }
+  function submitEdit(text) {
+    const {action,member,members,change}=dialog;
+    if (action==="normalize-zip") return renameZipFile(dialog.source);
+    if (action==="apply") return work("apply",listing.path,null,[],undefined,false,{apply:change});
+    if (action==="delete") return editJob({action,members});
+    if (action==="comment") return editJob({action,text});
+    if (action==="rename") return editJob({action,member,name:text});
+    return editJob({action:"folder",folder:listing.member,name:text});
+  }
+  async function convert(format) {
+    const name=basename(listing.path).normalize("NFC").replace(/\.[^.]+$/, "");
+    const destination=await save({defaultPath:name+"."+format,filters:[{name:format.toUpperCase(),extensions:[format]}]});
+    if (destination) return work("convert",listing.path,destination,[],undefined,false,{build:{format}});
+  }
+  const editActions = [
+    {label:t("파일 추가"),disabled:!editable,run:report(()=>addEntries(false))},
+    {label:t("폴더 추가"),disabled:!editable,run:report(()=>addEntries(true))},
+    {label:t("새 폴더"),disabled:!editable,run:()=>editPrompt("folder","새 폴더")},
+    {label:t("이름 변경"),disabled:!editable || !picked,run:()=>editPrompt("rename","이름 변경",{member:picked.target,value:picked.name})},
+    {label:t("항목 삭제"),disabled:!editable || !selected.length,run:()=>editPrompt("delete","선택한 항목을 삭제할까요?",{button:"삭제",detail:selected.map(r=>r.target).join("\n"),members:selected.map(r=>r.target)})},
+    {label:t("외부 수정본 확인"),disabled:!editable,run:report(()=>externalChanges(true))},
+    {label:t("코멘트"),disabled:!editable,run:report(()=>showProperties(true))},
+  ];
+  const propsAction = {label:t("압축 속성"),disabled:!archive || busy,run:report(()=>showProperties())};
+  const extensionList = [...new Set(raw.filter(r=>!r.directory).map(r=>extension(r.name)).filter(Boolean))].sort();
+  function showContext(row,x,y) {
+    if (busy) return;
+    if (!row) setSelection(new Set());
+    else if (!selection.has(rowId(row))) setSelection(new Set([rowId(row)]));
+    setContext({x,y});
+  }
+  async function renameZipFile(source) {
+    const target = await invoke("normalize_zip_filename", {source});
+    setDialog(null);
+    const replace = entries => entries.map(e => e.target === source ? {...e, target, name:basename(target)} : e);
+    setRecent(old => keep("recent", replace(old)));
+    setFavorites(old => keep("favorites", replace(old)));
+    await navigate(where, {refresh:true, highlight:target});
+  }
+  const repairName = !archive && picked?.archive && /\.zip$/i.test(picked.name) && picked.name !== picked.name.normalize("NFC")
+    ? [{label:t("파일명 자소 합치기"),run:()=>editPrompt("normalize-zip","파일명 자소 합치기",{
+        source:picked.target,detail:picked.name+" → "+picked.name.normalize("NFC"),button:"이름 변경"
+      })}] : [];
+  const rowActions = [
+    {label:t("열기"), disabled:!picked || !(archive || picked.directory || picked.archive), run:report(()=>activate(picked))},
+    unpack, ...(archive ? [...editActions,propsAction] : [makeZip, ...repairName]),
+  ];
   const menus = [
-    { key: "f", label: t("파일"), items: [openFile, makeZip, unpack, null, { label: t("창 닫기"), shortcut: "Alt+F4", run: report(() => win.close()) }] },
+    { key: "f", label: t("파일"), items: [openFile, makeZip, unpack, ...quickExtract, verify, propsAction, {label:t("형식 변환…"),disabled:!archive || busy,run:()=>setDialog("convert")}, null, { label: t("창 닫기"), shortcut: "Alt+F4", run: report(() => win.close()) }] },
     { key: "e", label: t("편집"), items: [
+      ...editActions, null,
       { label: t("모두 선택"), shortcut: "Ctrl+A", run: selectAll }, findFile,
       { label: t("즐겨찾기 전환"), disabled: !picked && !listing.path, run: favorite },
     ] },
     { key: "v", label: t("보기"), items: [
+      {label:t(grid ? "목록 보기" : "아이콘 보기"),run:()=>setGrid(!grid)},
+      {label:t(thumbnails ? "썸네일 숨기기" : "썸네일 표시"),disabled:!archive,run:()=>setThumbnails(!thumbnails)},
+      {label:t(flat ? "폴더별 보기" : "전체 파일 보기"),disabled:!archive,run:()=>{setFlat(!flat);setSelection(new Set());}},
+      {label:t("확장자 필터"),run:()=>setDialog("extension")}, null,
       { label: t("설정…"), shortcut: "Ctrl+,", disabled: busy, run: () => setDialog("settings") }, null,
       ...places.map(([key, label]) => ({ label, run: () => navigate({ place: key }) })), null,
       { label: t("위치 입력"), shortcut: "Ctrl+L", run: () => { address.current?.focus(); address.current?.select(); } },
@@ -566,6 +784,7 @@ function App() {
         {[[FolderOpen, t("열기"), openFile], [ArchiveRestore, t("풀기"), unpack], [FilePlus2, t("새 압축"), makeZip]].map(([Icon, label, item]) =>
           <Button key={label} variant="ghost" disabled={item.disabled} onClick={item.run} title={item.label}><Icon />{label}</Button>
         )}
+        {ext && <Button size="normal" onClick={()=>setExt("")} title={t("필터 해제")}>.{ext} ×</Button>}
         <label className="field search"><Search />
           <input aria-label={t("파일 검색")} ref={search} placeholder={t("찾기 (Ctrl+F)")} value={query} onChange={e => setQuery(e.target.value)} />
         </label>
@@ -611,9 +830,10 @@ function App() {
           </div>
           <div className={"file-workspace" + (preview ? " with-preview" : "")}>
           <FileList
-            parentAction={!collection && where.place !== "home" && !query && (listing.member || listing.parent)
+            parentAction={!deep && !ext && !collection && where.place !== "home" && !query && (listing.member || listing.parent)
               ? (archive && !listing.member ? "exit" : "up")
               : null}
+            grid={grid} thumbnails={thumbnails} source={listing.path} showPaths={deep} onContext={showContext}
             onUp={report(up)}
             {...{
               rows,
@@ -621,9 +841,10 @@ function App() {
               select,
               setSelection,
               activate: report(activate),
+              dragOut: archive && !busy ? dragOut : null,
               sort,
               archive,
-              loading,
+              loading: loading || (deep && !deepRows),
             }}
             locationKey={
               listing.path +
@@ -671,20 +892,33 @@ function App() {
         </>}
         <span className="message" role="status" title={notice}>
           {busy
-            ? (cancelling ? t("취소하는 중…") : jobLabel)
+            ? (cancelling ? t("취소하는 중…") : progressLabel)
             : notice}
         </span>
         {busy && <>
           <span className="processed">{items(progress?.files ?? 0)} · {bytes(progress?.bytes ?? 0)}</span>
-          <progress aria-label={jobLabel} max={100} value={progress?.percent ?? 0} />
+          <progress aria-label={progressLabel} max={100} value={progress?.percent ?? 0} />
           <span className="percentage">{progress?.percent ?? 0}%</span>
           <Button disabled={cancelling || progress?.percent === 100} onClick={report(cancelJob)}>{t("취소")}</Button>
         </>}
+        {!busy && receipt && <Button onClick={() => setDialog({type:"recycle",...receipt})}>{t("원본을 휴지통으로")}</Button>}
         {!busy && <span className="total">
           <Database />
           {t("전체")} {bytes(total)}
         </span>}
       </footer>
+      {context && <RowMenu menu={context} actions={rowActions} close={()=>setContext(null)} />}
+      {dialog?.type === "properties" && <PropertyDialog info={dialog.info} close={()=>setDialog(null)} />}
+      {dialog?.type === "edit" && <EditDialog key={dialog.action} dialog={dialog} close={closeEdit} submit={report(submitEdit)} />}
+      {dialog === "extension" && <Modal title={t("확장자 필터")} onClose={()=>setDialog(null)}>
+        <select className="entry-edit" aria-label={t("확장자")} autoFocus value={ext} onChange={e=>{setExt(e.target.value);setSelection(new Set());setDialog(null);}}>
+          <option value="">{t("모든 파일")}</option>{[...new Set([...extensionList,...(ext?[ext]:[])])].map(x=><option key={x} value={x}>.{x}</option>)}
+        </select>
+      </Modal>}
+      {dialog === "convert" && <Modal title={t("형식 변환…")} onClose={()=>setDialog(null)}>
+        <p>{t("새 파일로 저장할 형식을 선택해 주세요.")}</p>
+        <div className="modal-foot">{["zip","7z"].map(f=><Button key={f} onClick={report(()=>convert(f))}>{f.toUpperCase()}</Button>)}</div>
+      </Modal>}
       {error && (
         <Modal title={t("작업을 마치지 못했어요")} onClose={() => setError("")}>
           <p>{error}</p>
@@ -693,6 +927,20 @@ function App() {
           </Button>
         </Modal>
       )}
+      {dialog?.type === "extract-options" && <Modal title={t("압축 풀기")} onClose={()=>setDialog(null)}>
+        <p dir="auto">{dialog.dir}</p>
+        <label className="archive-setting">{t("풀 위치")}<select value={dialog.place} onChange={e=>setDialog({...dialog,place:e.target.value})}>
+          <option value="named">{t("압축 이름으로 새 폴더 만들기")}</option><option value="chosen">{t("선택한 폴더에 바로 풀기")}</option>
+        </select></label>
+        {dialog.place === "chosen" && <label className="archive-setting">{t("같은 이름의 항목")}<select value={dialog.conflict} onChange={e=>setDialog({...dialog,conflict:e.target.value})}>
+          {[["rename","이름 변경"],["skip","건너뛰기"],["overwrite","덮어쓰기"]].map(([value,key])=><option key={value} value={value}>{t(key)}</option>)}
+        </select></label>}
+        <div className="modal-foot"><Button onClick={()=>setDialog(null)}>{t("취소")}</Button><Button variant="default" onClick={()=>work("extract",dialog.source,dialog.dir,dialog.items,undefined,false,{place:dialog.place,conflict:dialog.conflict})}>{t("풀기")}</Button></div>
+      </Modal>}
+      {dialog?.type === "recycle" && <Modal title={t("원본을 휴지통으로")} onClose={()=>setDialog(null)}>
+        <p dir="auto">{dialog.source}</p><p>{t("분할 압축이면 모든 조각을 함께 옮겨요.")}</p><div className="modal-foot"><Button onClick={()=>setDialog(null)}>{t("취소")}</Button>
+        <Button onClick={report(recycleOriginal)}>{t("휴지통으로 이동")}</Button></div>
+      </Modal>}
       {dialog?.type === "unlock" && !error && (
         <Modal title={t("압축 파일 암호 입력")} onClose={() => setDialog(null)}>
           <form className="unlock" autoComplete="off" onSubmit={event => {
@@ -703,7 +951,7 @@ function App() {
             if (dialog.submit) {
               setDialog(null);
               dialog.submit(password);
-            } else work("extract", dialog.source, dialog.destination, dialog.items, password);
+            } else work(dialog.kind, dialog.source, dialog.destination, dialog.items, password, false, dialog.extra);
           }}>
             <p dir="auto">{basename(dialog.source)}</p>
             {dialog.external && <p>{t("기본 앱으로 열면 암호가 풀린 임시 복사본이 만들어져요.")}</p>}
@@ -712,13 +960,14 @@ function App() {
             {dialog.invalid && <p role="alert">{t("암호가 맞지 않아요. 다시 입력해 주세요.")}</p>}
             <div className="modal-foot">
               <Button type="button" onClick={() => setDialog(null)}>{t("취소")}</Button>
-              <Button type="submit" variant="default">{dialog.external ? t("기본 앱에서 열기") : dialog.browse ? t("열기") : dialog.submit ? t("미리보기") : t("풀기")}</Button>
+              <Button type="submit" variant="default">{dialog.kind === "edit" ? t("저장") : dialog.kind === "apply" ? t("반영") : dialog.kind === "convert" ? t("변환") : dialog.drag ? t("꺼내기") : dialog.kind === "verify" ? t("검사") : dialog.external ? t("기본 앱에서 열기") : dialog.browse ? t("열기") : dialog.submit ? t("미리보기") : t("풀기")}</Button>
             </div>
           </form>
         </Modal>
       )}
       {dialog === "settings" && !error && (
-        <Settings value={prefs} update={updatePreferences} chosen={chosen}
+        <Settings colorMode={colorMode} changeColorMode={changeColorMode} savingColorMode={savingColorMode}
+          includeMac={includeMac} changeMac={changeMac} value={prefs} update={updatePreferences} chosen={chosen}
           chooseLanguage={chooseLanguage} onClose={() => setDialog(null)} />
       )}
       {dialog === "about" && !error && (
@@ -739,7 +988,7 @@ function App() {
         </Modal>
       )}
       {dialog === "create" && !error && (
-        <Modal title={t("새 ZIP 만들기")} onClose={() => setDialog(null)}>
+        <Modal title={t("새 압축")} onClose={() => setDialog(null)}>
           <div className="draft-actions">
             <Button onClick={report(() => addInputs(false))}>
               <Plus />
@@ -772,4 +1021,9 @@ function App() {
     </main>
   );
 }
-language().catch(() => { document.documentElement.lang = "en"; }).then(() => createRoot(document.getElementById("root")).render(<App />));
+Promise.all([
+  language().catch(() => { document.documentElement.lang = "en"; }),
+  invoke("color_mode").catch(() => "light"),
+]).then(([, mode]) => {
+  createRoot(document.getElementById("root")).render(<App initialMode={applyColorMode(mode)} />);
+});

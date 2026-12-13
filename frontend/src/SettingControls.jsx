@@ -11,9 +11,9 @@ export function SettingRow({ label, children }) {
   return <label className="pref-row"><span>{label}</span>{children}</label>;
 }
 
-export function Choice({ label, value, options, onChange }) {
+export function Choice({ label, value, options, onChange, disabled }) {
   return <SettingRow label={label}>
-    <select value={value} onChange={e => onChange(e.target.value)}>
+    <select disabled={disabled} value={value} onChange={e => onChange(e.target.value)}>
       {Object.entries(options).map(([key, text]) =>
         <option key={key} value={key}>{text}</option>)}
     </select>

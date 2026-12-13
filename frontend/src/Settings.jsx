@@ -7,7 +7,7 @@ import { SettingGroup, Choice, Switch, Steps } from "./SettingControls.jsx";
 import { custom, preset } from "./preferences.js";
 import "./settings.css";
 
-export default function Settings({ value: p, update, chosen, chooseLanguage, onClose }) {
+export default function Settings({ value: p, update, chosen, chooseLanguage, colorMode, changeColorMode, savingColorMode, includeMac, changeMac, onClose }) {
   const [page, setPage] = useState(0);
   const pages = [[t("기본 설정"), Settings2], [t("고급 설정"), SlidersHorizontal], [t("제품 정보"), Info]];
   const descriptions = [t("한 번에 한 작업만 처리해요."), t("PC 부하에 맞춰 병렬 작업 수를 조절해요."), t("최대 4개까지 병렬로 처리해요.")];
@@ -31,6 +31,8 @@ export default function Settings({ value: p, update, chosen, chooseLanguage, onC
           <SettingGroup title={t("일반")}>
             <Choice label={locale === "en" ? "Language" : t("언어") + " / Language"}
               value={chosen} options={{ auto: t("자동"), ...names }} onChange={chooseLanguage} />
+            <Choice label={t("테마")} value={colorMode} onChange={changeColorMode} disabled={savingColorMode}
+              options={{ system: t("기본 설정 따르기"), light: t("라이트"), dark: t("다크") }} />
             {toggle("recent", "최근 압축 파일 기록")}
           </SettingGroup>
           <SettingGroup title={t("압축 및 풀기")}>
@@ -41,6 +43,7 @@ export default function Settings({ value: p, update, chosen, chooseLanguage, onC
               options={{ source: t("원본 폴더"), last: t("마지막 선택 폴더"), system: t("시스템 기본값") }}
               onChange={folder => update({ folder })} />
             {toggle("reveal", "풀기 완료 후 폴더 열기")}
+            <Switch label={t("__MACOSX 폴더 표시 및 압축 풀기")} value={includeMac} onChange={changeMac} />
           </SettingGroup>
           <SettingGroup title={t("성능")}>
             <Steps label={t("작업 모드")} value={p.level} labels={[t("저부하"), t("균형"), t("고성능")]}

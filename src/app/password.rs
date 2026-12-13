@@ -103,10 +103,17 @@ unsafe extern "system" fn dialog(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -
                 if !build(hwnd, &p.name, p.invalid) {
                     EndDialog(hwnd, -1);
                 } else {
+                    shell_theme::apply(hwnd, &[FIELD, IDOK, IDCANCEL]);
                     SetFocus(GetDlgItem(hwnd, FIELD));
                 }
                 0
             }
+            WM_SETTINGCHANGE | WM_THEMECHANGED | WM_ACTIVATE if msg != WM_ACTIVATE || wp & 0xffff != 0 => {
+                shell_theme::apply(hwnd, &[FIELD, IDOK, IDCANCEL]);
+                0
+            }
+            WM_CTLCOLORDLG | WM_CTLCOLORSTATIC | WM_CTLCOLOREDIT if shell_theme::dark() =>
+                shell_theme::brush(wp as HDC, msg == WM_CTLCOLOREDIT) as isize,
             WM_COMMAND if wp & 0xffff == IDOK as usize => {
                 let field = GetDlgItem(hwnd, FIELD);
                 let value = read_text(field);

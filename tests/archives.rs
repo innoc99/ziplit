@@ -366,6 +366,12 @@ fn reads_and_extracts_large_format_fixtures_when_supplied() -> Result<()> {
         let archive = source.join(first.trim());
         let target = tempdir()?;
         let index = Index::read(&archive).map_err(|error| anyhow::anyhow!("{case}: {error:#}"))?;
+        assert_eq!(
+            ziplit::archive::verify_archive(&archive, None, &AtomicBool::new(false), |_, _, _| {})?
+                .bytes,
+            expected.len() as u64,
+            "{case}"
+        );
         let member = if case == "rar-volumes" {
             "split.bin"
         } else {

@@ -18,6 +18,7 @@ fn fixture(name: &str) -> PathBuf {
 }
 
 fn verify_one(path: &Path, member: &str, expected: &[u8]) -> Result<()> {
+    assert!(archive::verify_archive(path, None, &AtomicBool::new(false), |_, _, _| {})?.count > 0);
     let index = Index::read(path)?;
     let note = index
         .children("")
@@ -103,6 +104,9 @@ fn missing_part_or_bad_crc_does_not_publish_a_file() -> Result<()> {
         let offset = data.windows(NOTE.len()).position(|s| s == NOTE).unwrap();
         data[offset] ^= 1;
         fs::write(&path, data)?;
+        assert!(
+            archive::verify_archive(&path, None, &AtomicBool::new(false), |_, _, _| {}).is_err()
+        );
         let index = Index::read(&path)?;
         let row = index
             .children("")

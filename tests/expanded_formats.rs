@@ -15,6 +15,8 @@ fn check_member(path: &Path, member: &str) -> Result<()> {
         .find(|i| i.name == member)
         .with_context(|| format!("목록에 {member} 항목이 없어요."))?;
     let cancel = AtomicBool::new(false);
+    let verified = archive::verify_archive(path, None, &cancel, |_, _, _| {})?;
+    assert!(verified.count >= 1 && verified.bytes >= CONTENT.len() as u64);
     let preview = index.prepare_preview(row.ordinal.unwrap(), &row.path, false, &cancel)?;
     assert_eq!(fs::read(&preview.path)?, CONTENT);
     let out = tempdir()?;

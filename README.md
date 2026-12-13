@@ -22,19 +22,31 @@
 | Open an archive | Press **Ctrl+O** and choose a file. |
 | Find a file | Press **Ctrl+F** to search the current list. Select a supported image, text file, or PDF to preview it. |
 | Extract a selection | Select entries with **Ctrl** or **Shift**, then choose **Extract**. |
-| Create a ZIP | Choose **New ZIP** and add files or folders. |
+| Create an archive | Choose **New archive** and add files or folders. |
 
-### Create a ZIP
+Use the **File** menu to extract beside the archive, to the Desktop, or to Downloads. Quick extraction numbers conflicting names. Choose **Extract** and extract directly into the selected folder to skip or overwrite existing files. You can also drag selected archive entries into Explorer.
+
+### Create an archive
 
 <p align="center"><img src="./docs/screenshots/en-create.png" width="490" alt="Four files ready to add to a new ZIP"></p>
 
-To set a password, expand **Advanced options** and enter the same password twice. AES-256 protects file contents. File names remain visible. Creating a ZIP from the File Explorer context menu produces a regular ZIP.
+Choose ZIP, 7Z, or a Windows self-extracting file under **Archive format**. Expand **Advanced options** to choose a compression level, split into volumes, create one archive per item, or verify the result. Choose 7Z for password-protected volumes. A self-extracting file runs Smart Extract beside itself on Windows.
+
+To set a password, expand **Advanced options** and enter the same password twice. AES-256 protects file contents. File names remain visible. For sharing across apps, use an ASCII password. Unicode file names are supported, but apps may encode non-ASCII passwords differently. Creating a ZIP from the File Explorer context menu produces a regular ZIP.
 
 Review the files and click **Choose save location**. Track progress or cancel the job in the status bar at the bottom of the window.
 
 ![Status bar with file count, bytes processed, progress, and a Cancel button](./docs/screenshots/en-progress.png)
 
+### Editing and finding archive entries
+
+Open a single-volume ZIP and use **Edit** or right-click an entry to add, rename, or delete files and folders. You can also edit the archive comment. After changing a document in its default app, return to ZipLit to review and apply the change. **Check external changes** reopens the review. ZipLit verifies the new archive before replacing the original.
+
+Searching an archive includes its subfolders. Use **View** for a flat file list, icon view, image thumbnails, or an extension filter. The **File** menu includes archive properties and conversion to a new ZIP or 7Z file.
+
 ## Settings
+
+ZipLit starts in light mode. In Settings, choose Follow system settings, Light, or Dark. Explorer compression dialogs use the same preference.
 
 Open **View → Settings…** or press **Ctrl+,**. ZipLit follows Windows by default and supports English, Korean, Japanese, Simplified Chinese, and Traditional Chinese. Other languages fall back to English. Changes to **Language** also apply the next time you open the File Explorer menu or its progress window.
 
@@ -48,6 +60,8 @@ Open **View → Settings…** or press **Ctrl+,**. ZipLit follows Windows by def
 ![General settings with extraction options and the performance slider set to Balanced](./docs/screenshots/en-settings.png)
 
 </details>
+
+ZipLit normalizes decomposed Korean names when listing, creating, and extracting archives. To normalize the name of an existing standalone ZIP, right-click it in the ZipLit file list and choose **Normalize filename**. To see and extract Mac metadata, enable **Show and extract __MACOSX folders** in Settings.
 
 ## Smart Extract in File Explorer
 
@@ -65,7 +79,7 @@ If the selection includes a regular file or folder, Explorer offers **Create ZIP
 
 | Operation | Supported formats |
 | --- | --- |
-| Create | ZIP |
+| Create | ZIP, 7Z, Windows self-extracting files (.exe) |
 | Browse and extract | ZIP, 7z, RAR, TAR and compressed TAR, GZIP, BZIP2, XZ, Zstandard, Unix compress, ALZ, EGG, CAB (uncompressed, MSZIP, LZX), ARJ, LHA/LZH |
 | Browse and extract as archives | CBZ, CBR, CB7, JAR, APK, EPUB |
 

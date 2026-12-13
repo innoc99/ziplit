@@ -8,7 +8,10 @@ use std::{
 };
 
 use serde::Serialize;
+mod drag;
+mod entries;
 mod preview;
+mod recycle;
 use tauri::{AppHandle, Emitter, Manager, State};
 use ziplit::{
     archive::{self, Destination, Index, Method},
@@ -16,9 +19,20 @@ use ziplit::{
     format_name::format,
 };
 
+#[tauri::command]
+fn mac_metadata_setting() -> bool { archive::mac_metadata::included() }
+
+#[tauri::command]
+fn save_mac_metadata_setting(include: bool) -> Result<(), String> {
+    archive::mac_metadata::save(include).map_err(|e| e.to_string())
+}
+
 #[derive(Default)]
 struct Desktop {
+    completed_extract: Mutex<Option<recycle::Receipt>>,
+    prepared_drag: Mutex<Option<drag::Prepared>>,
     protected_copies: Mutex<Vec<PathBuf>>,
+    copies: Mutex<std::collections::BTreeMap<String, entries::OpenCopy>>,
     startup: Option<PathBuf>,
     index: Mutex<Option<(PathBuf, Arc<Index>)>>,
     job: Mutex<Option<Arc<AtomicBool>>>,
@@ -41,6 +55,8 @@ struct Entry {
 
 #[derive(Serialize)]
 struct Listing {
+    editable: bool,
+    revision: Option<String>,
     path: PathBuf,
     parent: Option<PathBuf>,
     member: String,
@@ -76,6 +92,8 @@ async fn browse(
         };
         anyhow::ensure!(path.is_absolute(), "전체 경로를 입력해 주세요.");
         let is_archive = !path.is_dir();
+        let mut revision = None;
+        let mut editable = false;
         let mut rows = if is_archive {
             let cached = state
                 .index
@@ -91,21 +109,12 @@ async fn browse(
                 *state.index.lock().unwrap() = Some((path.clone(), Arc::clone(&index)));
                 index
             };
+            revision = Some(index.revision.clone());
+            editable = index.editable();
             index
                 .children(&member)
                 .iter()
-                .map(|i| Entry {
-                    ordinal: i.ordinal,
-                    view: i.ordinal.map(|_| archive::preview_kind(&i.name)),
-                    external: i.ordinal.is_some() && archive::external_allowed(&i.name),
-                    name: i.name.clone(),
-                    target: i.path.clone(),
-                    directory: i.directory,
-                    archive: false,
-                    size: i.size,
-                    packed: i.packed,
-                    modified: i.modified.and_then(super::app::date_label),
-                })
+                .map(entries::item)
                 .collect::<Vec<_>>()
         } else {
             let rows = Location::Local(path.clone()).rows()?;
@@ -143,6 +152,8 @@ async fn browse(
             rows.retain(|r| r.archive);
         }
         Ok(Listing {
+            editable,
+            revision,
             parent: path.parent().map(Path::to_path_buf),
             path,
             member,
@@ -157,6 +168,7 @@ async fn browse(
 
 #[derive(Serialize, Clone)]
 struct Progress {
+    verifying: bool,
     percent: u8,
     files: usize,
     bytes: u64,
@@ -165,10 +177,25 @@ struct Progress {
 #[derive(serde::Deserialize, Default)]
 #[serde(default)]
 struct JobOptions {
+    edit: Option<archive::edit::Edit>,
+    apply: Option<entries::Apply>,
+    revision: Option<String>,
     password: Option<String>,
     stored: bool,
+    place: Option<String>,
+    conflict: archive::Conflict,
+    build: archive::BuildOptions,
+    #[serde(rename = "verifyAfter")]
+    verify_after: bool,
     reveal: bool,
     performance: archive::Performance,
+}
+
+#[derive(Serialize)]
+struct JobResult {
+    path: PathBuf,
+    skipped: usize,
+    receipt: Option<String>,
 }
 
 #[tauri::command]
@@ -176,10 +203,10 @@ async fn perform_job(
     app: AppHandle,
     kind: String,
     source: Option<PathBuf>,
-    destination: PathBuf,
+    destination: Option<PathBuf>,
     items: Vec<String>,
     options: Option<JobOptions>,
-) -> Result<PathBuf, String> {
+) -> Result<JobResult, String> {
     let cancel = Arc::new(AtomicBool::new(false));
     {
         let state = app.state::<Desktop>();
@@ -188,50 +215,149 @@ async fn perform_job(
             return Err(crate::messages::t("다른 작업이 진행 중이에요.").into());
         }
         *job = Some(cancel.clone());
+        state.completed_extract.lock().unwrap().take();
     }
     let handle = app.clone();
-    let result = tauri::async_runtime::spawn_blocking(move || -> anyhow::Result<PathBuf> {
-        anyhow::ensure!(destination.is_absolute(), "저장 위치를 확인해 주세요.");
+    let creating = kind == "create";
+    let result = tauri::async_runtime::spawn_blocking(move || -> anyhow::Result<JobResult> {
+        let output = || {
+            destination
+                .as_deref()
+                .filter(|path| path.is_absolute())
+                .ok_or_else(|| anyhow::anyhow!("저장 위치를 확인해 주세요."))
+        };
+        let input = || {
+            source
+                .as_deref()
+                .ok_or_else(|| anyhow::anyhow!("압축 파일을 선택해 주세요."))
+        };
+        let options = options.unwrap_or_default();
+        let auto_verify = kind == "create" && options.verify_after;
+        let state_app = handle.clone();
         let mut last = Instant::now();
+        let mut was_verifying = false;
         let progress = move |files, bytes, percent| {
-            if percent == 100 || last.elapsed() >= Duration::from_millis(80) {
+            let verifying = auto_verify && percent >= 50;
+            if percent == 100
+                || verifying != was_verifying
+                || last.elapsed() >= Duration::from_millis(80)
+            {
                 let _ = handle.emit(
                     "archive-progress",
                     Progress {
+                        verifying,
                         files,
                         bytes,
                         percent,
                     },
                 );
+                was_verifying = verifying;
                 last = Instant::now();
             }
         };
-        let options = options.unwrap_or_default();
+        let mut skipped = 0;
+        let mut receipt = None;
         let summary = match kind.as_str() {
-            "create" => archive::create_with_options(
-                &destination,
+            "edit" => archive::edit::edit_zip(
+                input()?,
+                options.revision.as_deref().unwrap_or_default(),
+                options
+                    .edit
+                    .as_ref()
+                    .ok_or_else(|| anyhow::anyhow!("편집 내용을 확인해 주세요."))?,
+                options.password.as_deref(),
+                &cancel,
+                progress,
+            )?,
+            "apply" => entries::apply_copy(
+                &state_app.state::<Desktop>(),
+                input()?,
+                options
+                    .apply
+                    .as_ref()
+                    .ok_or_else(|| anyhow::anyhow!("외부 수정본을 찾을 수 없어요."))?,
+                options.password.as_deref(),
+                &cancel,
+                progress,
+            )?,
+            "convert" => archive::convert(
+                input()?,
+                output()?,
+                &options.build,
+                options.password.as_deref(),
+                &cancel,
+                progress,
+            )?,
+            "create" => archive::build_archives(
+                output()?,
                 &items.into_iter().map(PathBuf::from).collect::<Vec<_>>(),
-                if options.stored {
-                    Method::Stored
-                } else {
-                    Method::Fast
+                &options.build,
+                archive::ZipCreation {
+                    method: if options.stored {
+                        Method::Stored
+                    } else {
+                        Method::Fast
+                    },
+                    policy: options.performance,
+                    password: options.password.as_deref(),
+                    verify_after: options.verify_after,
                 },
                 &cancel,
-                options.performance,
-                options.password.as_deref(),
                 progress,
             )?,
-            "extract" => archive::extract_configured(
-                source
-                    .as_deref()
-                    .ok_or_else(|| anyhow::anyhow!("압축 파일을 선택해 주세요."))?,
-                &items,
-                Destination::Named(&destination),
-                &cancel,
-                options.performance,
-                options.password.as_deref(),
-                progress,
-            )?,
+            "extract" => {
+                let source = input()?;
+                let candidate = if items.is_empty() {
+                    recycle::Receipt::capture(source).ok()
+                } else {
+                    None
+                };
+                let location = match options.place.as_deref() {
+                    None | Some("named") | Some("chosen") => output()?.to_owned(),
+                    Some("beside") => source
+                        .parent()
+                        .ok_or_else(|| anyhow::anyhow!("저장 위치를 확인해 주세요."))?
+                        .to_owned(),
+                    Some("desktop") => state_app.path().desktop_dir()?,
+                    Some("downloads") => state_app.path().download_dir()?,
+                    _ => anyhow::bail!("저장 위치를 확인해 주세요."),
+                };
+                let result = if options.place.as_deref().is_none_or(|p| p == "named") {
+                    archive::extract_configured(
+                        source,
+                        &items,
+                        Destination::Named(&location),
+                        &cancel,
+                        options.performance,
+                        options.password.as_deref(),
+                        progress,
+                    )?
+                } else {
+                    let (result, omitted) = archive::extract_into(
+                        source,
+                        &items,
+                        &location,
+                        options.conflict,
+                        &cancel,
+                        options.performance,
+                        options.password.as_deref(),
+                        progress,
+                    )?;
+                    skipped = omitted;
+                    result
+                };
+                let eligible = candidate.filter(|r| skipped == 0 && r.unchanged());
+                receipt = eligible.as_ref().map(|r| r.id.clone());
+                *state_app
+                    .state::<Desktop>()
+                    .completed_extract
+                    .lock()
+                    .unwrap() = eligible;
+                result
+            }
+            "verify" => {
+                archive::verify_archive(input()?, options.password.as_deref(), &cancel, progress)?
+            }
             _ => anyhow::bail!("알 수 없는 작업이에요."),
         };
         if options.reveal && kind == "extract" && summary.path.is_dir() {
@@ -242,11 +368,21 @@ async fn perform_job(
                     .spawn();
             }
         }
-        Ok(summary.path)
+        Ok(JobResult {
+            path: summary.path,
+            skipped,
+            receipt,
+        })
     })
     .await;
     *app.state::<Desktop>().job.lock().unwrap() = None;
-    result.map_err(|e| e.to_string())?.map_err(archive_error)
+    result.map_err(|e| e.to_string())?.map_err(|e| {
+        if creating {
+            crate::messages::error(e)
+        } else {
+            archive_error(e)
+        }
+    })
 }
 
 fn archive_error(e: anyhow::Error) -> String {
@@ -286,6 +422,16 @@ fn drop_opens(path: &Path, home: bool) -> bool {
 }
 
 #[tauri::command]
+fn color_mode() -> crate::theme::Preference {
+    crate::theme::Preference::load()
+}
+
+#[tauri::command]
+fn set_color_mode(mode: crate::theme::Preference) -> Result<(), String> {
+    mode.save().map_err(|error| error.to_string())
+}
+
+#[tauri::command]
 fn language_settings() -> (String, String) {
     (crate::language::preference(), crate::language::current())
 }
@@ -310,12 +456,25 @@ pub fn run(startup: Option<PathBuf>) {
         })
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
+            color_mode,
+            set_color_mode,
             language_settings,
             set_language,
             build_timestamp,
             initial_path,
             browse,
             drop_opens,
+            recycle::recycle_original,
+            drag::prepare_drag,
+            drag::start_drag,
+            drag::discard_drag,
+            entries::archive_entries,
+            entries::normalize_zip_filename,
+            mac_metadata_setting,
+            save_mac_metadata_setting,
+            entries::archive_properties,
+            entries::thumbnail,
+            entries::external_changes,
             archive_extensions,
             perform_job,
             preview::preview_entry,

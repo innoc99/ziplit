@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use anyhow::{Context, Result, bail, ensure};
 use encoding_rs::EUC_KR;
+use icu_normalizer::ComposingNormalizer;
 use tempfile::{NamedTempFile, TempPath};
 use unarc_rs::unified::{ArchiveEntry, ArchiveEntryKind};
 use zip::read::ZipFileEntry;
@@ -16,15 +17,25 @@ use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
 type Reader = ZipArchive<BufReader<File>>;
 mod korean;
+pub mod mac_metadata;
+#[cfg(test)]
+mod mac_metadata_tests;
 pub(crate) use korean::egg_first_volume;
 mod balance;
 pub use balance::Performance;
+mod build;
+pub mod edit;
 mod fast_zip;
 #[cfg(test)]
 mod locked_tests;
+mod merge;
 mod preview;
 mod small_files;
+mod verify;
+pub use build::{BuildOptions, build_archives, convert};
+pub use merge::{Conflict, extract_into};
 pub use preview::{PreviewFile, PreviewKind, external_allowed, preview_kind};
+pub use verify::verify_archive;
 const BUFFER: usize = 256 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -58,6 +69,7 @@ fn open(path: &Path) -> Result<Reader> {
 }
 
 pub struct Index {
+    pub revision: String,
     folders: BTreeMap<String, Vec<Item>>,
     members: Vec<Member>,
     set: ArchiveSet,
@@ -94,12 +106,20 @@ impl Index {
     }
 
     pub fn read_with_password(path: &Path, password: Option<&str>) -> Result<Self> {
+        Self::read_for_view(path, password, mac_metadata::included())
+    }
+
+    fn read_for_view(path: &Path, password: Option<&str>, include_mac: bool) -> Result<Self> {
+        let revision = edit::revision(path)?;
         let set = ArchiveSet::identify(path)?;
         let archive = OpenArchive::read_with_password(&set, password)?;
         let members = archive.members()?;
         let mut folders = BTreeMap::<String, Vec<Item>>::new();
         let mut seen_dirs = HashSet::new();
         for (ordinal, member) in members.iter().enumerate() {
+            if !include_mac && mac_metadata::hidden(&member.name, member.directory) {
+                continue;
+            }
             let mut parts = member.name.split('/').peekable();
             let mut parent = String::new();
             while let Some(part) = parts.next() {
@@ -139,7 +159,12 @@ impl Index {
             OpenArchive::Zip(reader) => Some(std::sync::Mutex::new(reader)),
             _ => None,
         };
+        ensure!(
+            edit::revision(path)? == revision,
+            "압축 파일이 바뀌었어요. 새로 고침해 주세요."
+        );
         Ok(Self {
+            revision,
             folders,
             members,
             set,
@@ -148,6 +173,53 @@ impl Index {
         })
     }
 
+    pub fn descendants<'a>(&'a self, folder: &'a str) -> impl Iterator<Item = &'a Item> + 'a {
+        let prefix = format!("{folder}/");
+        self.folders
+            .iter()
+            .filter(move |(parent, _)| {
+                folder.is_empty() || parent.as_str() == folder || parent.starts_with(&prefix)
+            })
+            .flat_map(|(_, items)| items)
+    }
+    pub fn editable(&self) -> bool {
+        is_zip(&self.set.first)
+            && self.set.plain_zip()
+            && self.zip.as_ref().is_some_and(|z| {
+                let z = z.lock().unwrap();
+                z.offset() == 0 && !z.has_duplicate_names()
+            })
+    }
+    pub fn comment(&self) -> Option<String> {
+        self.zip.as_ref().map(|z| {
+            let zip = z.lock().unwrap();
+            let raw = zip.comment();
+            String::from_utf8(raw.to_vec()).unwrap_or_else(|_| EUC_KR.decode(raw).0.into_owned())
+        })
+    }
+    pub fn counts(&self) -> (usize, usize, Option<u64>, bool) {
+        let files = self.members.iter().filter(|m| !m.directory).count();
+        let dirs = self
+            .folders
+            .values()
+            .flatten()
+            .filter(|i| i.directory)
+            .count();
+        let bytes = self
+            .members
+            .iter()
+            .filter(|m| !m.directory)
+            .try_fold(0u64, |n, m| n.checked_add(self.set.reported_size(m.size)?));
+        (files, dirs, bytes, self.members.iter().any(|m| m.encrypted))
+    }
+    pub fn format_label(&self) -> String {
+        use crate::format_name::Format;
+        match self.set.kind {
+            Format::SevenZip => "7Z".into(),
+            Format::Lha => "LHA/LZH".into(),
+            other => format!("{other:?}").to_uppercase(),
+        }
+    }
     pub fn children(&self, folder: &str) -> &[Item] {
         self.folders.get(folder).map_or(&[], Vec::as_slice)
     }
@@ -274,15 +346,14 @@ impl OpenArchive {
     ) -> Result<u64> {
         match self {
             Self::Korean(decoder) => decoder.copy_member(index, output, buffer, cancel, update),
-            Self::Zip(archive) => {
-                let mut file = archive.by_index(index)?.take(expected.saturating_add(1));
-                let written = copy(&mut file, output, buffer, cancel, update)?;
-                ensure!(
-                    written == expected,
-                    "ZIP의 원본 크기 정보와 실제 데이터가 달라요."
-                );
-                Ok(written)
-            }
+            Self::Zip(archive) => copy_zip(
+                archive.by_index(index)?,
+                expected,
+                output,
+                buffer,
+                cancel,
+                update,
+            ),
             Self::Spanned(_) => unreachable!("분할 ZIP은 한 번에 읽는다."),
             Self::Other(archive, entries) => {
                 check_cancel(cancel)?;
@@ -305,8 +376,18 @@ impl OpenArchive {
     }
 }
 
+pub fn normalized_leaf(name: &std::ffi::OsStr) -> std::ffi::OsString {
+    name.to_str().map_or_else(
+        || name.to_owned(),
+        |s| ComposingNormalizer::new_nfc().normalize(s).as_ref().into(),
+    )
+}
+
 fn normalize(name: &str) -> String {
-    name.replace('\\', "/").trim_end_matches('/').to_owned()
+    let path = name.replace('\\', "/");
+    ComposingNormalizer::new_nfc()
+        .normalize(path.trim_end_matches('/'))
+        .into_owned()
 }
 
 fn zip_entry_name(entry: &ZipFileEntry<'_>) -> Result<String> {
@@ -429,6 +510,28 @@ fn copy(
         bytes += read as u64;
         update(bytes);
     }
+}
+
+fn copy_zip(
+    file: impl Read,
+    expected: u64,
+    output: &mut impl Write,
+    buffer: &mut [u8],
+    cancel: &AtomicBool,
+    update: impl FnMut(u64),
+) -> Result<u64> {
+    let written = copy(
+        &mut file.take(expected.saturating_add(1)),
+        output,
+        buffer,
+        cancel,
+        update,
+    )?;
+    ensure!(
+        written == expected,
+        "ZIP의 원본 크기 정보와 실제 데이터가 달라요."
+    );
+    Ok(written)
 }
 
 fn large_output(parent: &Path) -> io::Result<NamedTempFile> {
@@ -611,6 +714,28 @@ pub fn extract_configured(
     cancel: &AtomicBool,
     policy: Performance,
     password: Option<&str>,
+    notify: impl FnMut(usize, u64, u8),
+) -> Result<Summary> {
+    extract_members(
+        archive,
+        selected,
+        destination,
+        cancel,
+        policy,
+        password,
+        mac_metadata::included(),
+        notify,
+    )
+}
+
+fn extract_members(
+    archive: &Path,
+    selected: &[String],
+    destination: Destination<'_>,
+    cancel: &AtomicBool,
+    policy: Performance,
+    password: Option<&str>,
+    include_mac: bool,
     mut notify: impl FnMut(usize, u64, u8),
 ) -> Result<Summary> {
     notify(0, 0, 0);
@@ -623,6 +748,9 @@ pub fn extract_configured(
     for (index, member) in archive.members()?.into_iter().enumerate() {
         check_cancel(cancel)?;
         let visible = &member.name;
+        if !include_mac && mac_metadata::hidden(visible, member.directory) {
+            continue;
+        }
         if !selected.is_empty()
             && !selected.contains(visible.as_str())
             && !visible
@@ -822,15 +950,16 @@ pub fn extract_configured(
                 let OpenArchive::Zip(reader) = &mut archive else {
                     unreachable!()
                 };
-                let mut file = reader
-                    .by_index_decrypt(index, password.unwrap_or_default().as_bytes())?
-                    .take(member.size.saturating_add(1));
-                let written = copy(&mut file, &mut output, &mut buf, cancel, &mut update)?;
-                ensure!(
-                    written == member.size,
-                    "ZIP의 원본 크기 정보와 실제 데이터가 달라요."
-                );
-                written
+                let file =
+                    reader.by_index_decrypt(index, password.unwrap_or_default().as_bytes())?;
+                copy_zip(
+                    file,
+                    member.size,
+                    &mut output,
+                    &mut buf,
+                    cancel,
+                    &mut update,
+                )?
             } else if large {
                 let mut writer = BufWriter::with_capacity(1024 * 1024, output.as_file_mut());
                 let written = archive.copy_member(
@@ -1003,6 +1132,7 @@ fn gather(path: &Path, base: &Path, cancel: &AtomicBool, inputs: &mut Vec<Input>
         .to_str()
         .context("이름을 UTF-8로 저장할 수 없어요.")?
         .replace('\\', "/");
+    let name = ComposingNormalizer::new_nfc().normalize(&name).into_owned();
     checked_relative(&name)?;
     inputs.push(Input {
         path: path.to_owned(),
@@ -1067,10 +1197,13 @@ pub fn create_with_options(
     password: Option<&str>,
     notify: impl FnMut(usize, u64, u8),
 ) -> Result<Summary> {
-    ensure!(password != Some(""), "암호를 입력해 주세요.");
-    create_zip(
-        target, sources, method, cancel, notify, false, policy, password,
-    )
+    ZipCreation {
+        method,
+        policy,
+        password,
+        verify_after: false,
+    }
+    .create(target, sources, cancel, notify)
 }
 
 pub fn create_beside(
@@ -1098,7 +1231,7 @@ pub fn create_beside_with_suffix(
     } else {
         first.file_stem()
     };
-    let mut name = name.context("압축 파일 이름을 정할 수 없어요.")?.to_owned();
+    let mut name = normalized_leaf(name.context("압축 파일 이름을 정할 수 없어요.")?);
     if sources.len() > 1 {
         let extra = suffix(sources.len() - 1);
         ensure!(
@@ -1111,25 +1244,52 @@ pub fn create_beside_with_suffix(
     create_zip(
         &parent.join(name),
         sources,
-        Method::Fast,
         cancel,
         notify,
         true,
-        Performance::default(),
-        None,
+        ZipCreation {
+            method: Method::Fast,
+            policy: Performance::default(),
+            password: None,
+            verify_after: false,
+        },
     )
+}
+
+pub struct ZipCreation<'a> {
+    pub method: Method,
+    pub policy: Performance,
+    pub password: Option<&'a str>,
+    pub verify_after: bool,
+}
+
+impl ZipCreation<'_> {
+    pub fn create(
+        self,
+        target: &Path,
+        sources: &[PathBuf],
+        cancel: &AtomicBool,
+        notify: impl FnMut(usize, u64, u8),
+    ) -> Result<Summary> {
+        create_zip(target, sources, cancel, notify, false, self)
+    }
 }
 
 fn create_zip(
     target: &Path,
     sources: &[PathBuf],
-    method: Method,
     cancel: &AtomicBool,
     mut notify: impl FnMut(usize, u64, u8),
     number_collisions: bool,
-    policy: Performance,
-    password: Option<&str>,
+    options: ZipCreation<'_>,
 ) -> Result<Summary> {
+    let ZipCreation {
+        method,
+        policy,
+        password,
+        verify_after,
+    } = options;
+    ensure!(password != Some(""), "암호를 입력해 주세요.");
     notify(0, 0, 0);
     ensure!(
         is_zip(target),
@@ -1139,17 +1299,7 @@ fn create_zip(
     if !number_collisions {
         ensure!(!target.exists(), "같은 이름의 ZIP이 이미 있어요.");
     }
-    let mut inputs = Vec::new();
-    for path in sources {
-        let base = path.parent().context("드라이브 전체는 압축할 수 없어요.")?;
-        gather(path, base, cancel, &mut inputs)?;
-    }
-    let mut seen = HashSet::new();
-    for input in &inputs {
-        if !seen.insert(input.name.to_lowercase()) {
-            bail!("압축할 파일 이름이 겹쳐요. {}", input.name);
-        }
-    }
+    let inputs = gather_inputs(sources, cancel)?;
 
     let parent = target
         .parent()
@@ -1167,16 +1317,31 @@ fn create_zip(
         NamedTempFile::new_in(parent)?
     };
     let (file, temp): (File, TempPath) = output.into_parts();
+    let mut writing = |n, b, p| notify(n, b, if verify_after { p / 2 } else { p });
     let mut progress = percent_callback(
         inputs.iter().filter(|i| !i.directory).map(|i| i.bytes),
-        &mut notify,
+        &mut writing,
     );
     let (count, bytes) = if balanced {
         fast_zip::write(file, &inputs, cancel, policy, &mut progress)?
     } else {
-        write_standard(file, inputs, method, password, cancel, &mut progress)?
+        write_standard(file, inputs, method, 1, password, cancel, &mut progress)?
     };
     check_cancel(cancel)?;
+    drop(progress);
+    if verify_after {
+        notify(0, 0, 50);
+        check_cancel(cancel)?;
+        let mut archive = OpenArchive::Zip(open(&temp)?);
+        let (checked_files, checked_bytes) =
+            verify::verify_contents(&mut archive, true, password, cancel, |n, b, p| {
+                notify(n, b, 50 + p / 2)
+            })?;
+        ensure!(
+            checked_files == count && checked_bytes == bytes,
+            "생성한 ZIP의 항목 수 또는 크기가 달라요."
+        );
+    }
     let mut path = target.to_owned();
     let mut temp = temp;
     let mut number = 1u64;
@@ -1200,15 +1365,31 @@ fn create_zip(
             Err(err) => return Err(err.into()),
         }
     }
-    drop(progress);
     notify(count, bytes, 100);
     Ok(Summary { path, count, bytes })
+}
+
+fn gather_inputs(sources: &[PathBuf], cancel: &AtomicBool) -> Result<Vec<Input>> {
+    let mut inputs = Vec::new();
+    for path in sources {
+        let base = path.parent().context("드라이브 전체는 압축할 수 없어요.")?;
+        gather(path, base, cancel, &mut inputs)?;
+    }
+    let mut seen = HashSet::new();
+    for input in &inputs {
+        if !seen.insert(input.name.to_lowercase()) {
+            bail!("압축할 파일 이름이 겹쳐요. {}", input.name);
+        }
+    }
+
+    Ok(inputs)
 }
 
 fn write_standard(
     file: File,
     inputs: Vec<Input>,
     method: Method,
+    level: i64,
     password: Option<&str>,
     cancel: &AtomicBool,
     mut progress: impl FnMut(usize, u64),
@@ -1224,7 +1405,7 @@ fn write_standard(
             continue;
         }
         let (compression, level) = match method {
-            Method::Fast => (CompressionMethod::Deflated, Some(1)),
+            Method::Fast => (CompressionMethod::Deflated, Some(level)),
             Method::Stored => (CompressionMethod::Stored, None),
         };
         let options = SimpleFileOptions::default()

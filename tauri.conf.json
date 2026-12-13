@@ -1,6 +1,6 @@
 {
   "productName": "ZipLit",
-  "version": "0.2.5",
+  "version": "0.2.6",
   "identifier": "net.agentlit.ziplit",
   "build": {
     "frontendDist": "frontend/dist",

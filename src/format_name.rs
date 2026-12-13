@@ -39,6 +39,9 @@ pub const EXTENSIONS: &[(Format, &[&str])] = &[
 pub fn format(path: &Path) -> Option<Format> {
     let name = path.file_name()?.to_str()?.to_ascii_lowercase();
     let (base, ext) = name.rsplit_once('.')?;
+    if ext == "exe" && is_self_extracting(path) {
+        return Some(Format::Zip);
+    }
     if base.ends_with(".tar") && matches!(ext, "gz" | "bz2" | "xz" | "z" | "zst") {
         return Some(Format::Tar);
     }
@@ -91,4 +94,31 @@ pub fn alz_part_number(ext: &str) -> Option<usize> {
         return None;
     }
     Some(1 + (letter - b'a') as usize * 100 + (a - b'0') as usize * 10 + (b - b'0') as usize)
+}
+
+pub(crate) const SFX_MARK: &[u8; 16] = b"ZipLit-SFX-v1!!!";
+pub fn is_self_extracting(path: &Path) -> bool {
+    use std::io::{Read, Seek, SeekFrom};
+    let check = || -> std::io::Result<bool> {
+        let mut f = std::fs::File::open(path)?;
+        let len = f.metadata()?.len();
+        if len < 28 {
+            return Ok(false);
+        }
+        f.seek(SeekFrom::End(-24))?;
+        let mut footer = [0; 24];
+        f.read_exact(&mut footer)?;
+        if footer[..16] != SFX_MARK[..] {
+            return Ok(false);
+        }
+        let start = u64::from_le_bytes(footer[16..].try_into().unwrap());
+        if start < 2 || start >= len - 24 {
+            return Ok(false);
+        }
+        f.seek(SeekFrom::Start(start))?;
+        let mut sig = [0; 4];
+        f.read_exact(&mut sig)?;
+        Ok(sig == *b"PK\x03\x04")
+    };
+    check().unwrap_or(false)
 }

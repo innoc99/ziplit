@@ -1,6 +1,6 @@
 [package]
 name = "ziplit-shell"
-version = "0.2.5"
+version = "0.2.6"
 authors = ["AgentLit"]
 license = "MIT"
 edition = "2024"
