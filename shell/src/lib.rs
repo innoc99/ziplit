@@ -2,7 +2,7 @@
 
 #[path = "../../src/format_name.rs"]
 mod format_name;
-#[path = "../../src/language.rs"]
+#[path = "../../src/language/reader.rs"]
 mod language;
 
 use format_name::format;

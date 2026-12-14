@@ -433,7 +433,9 @@ fn set_color_mode(mode: crate::theme::Preference) -> Result<(), String> {
 
 #[tauri::command]
 fn language_settings() -> (String, String) {
-    (crate::language::preference(), crate::language::current())
+    let code = crate::language::load();
+    let current = crate::language::resolve(code.clone());
+    (code, current)
 }
 
 #[tauri::command]
