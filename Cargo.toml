@@ -16,7 +16,7 @@ sha2 = "0.10"
 crc32fast = "1"
 sevenz-rust2 = { version = "=0.24.2", default-features = false, features = ["compress", "aes256"] }
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
-isal-sys = "0.5.3"
+serde_json = "1"
 rawzip = "0.5.3"
 rayon = "1"
 serde = { version = "1", features = ["derive"] }
@@ -32,8 +32,8 @@ unarc-rs = { version = "=0.8.1", default-features = false }
 zip = { version = "=9.7.3", default-features = false, features = ["deflate-flate2-zlib-rs", "deflate64", "aes-crypto"] }
 
 [target.'cfg(windows)'.dependencies]
+isal-sys = "0.5.3"
 windows = { version = "0.62.2", features = ["Win32_Foundation", "Win32_System_Com", "Win32_System_Ole", "Win32_UI_Shell", "Win32_UI_Shell_Common"] }
-serde_json = "1"
 windows-sys = { version = "0.61", features = [
     "Win32_Globalization", "Win32_System_Registry", "Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Graphics_Dwm", "Win32_System_LibraryLoader",
     "Win32_System_Threading", "Win32_System_Com", "Win32_System_Memory", "Win32_System_Time", "Win32_UI_Accessibility", "Win32_UI_Controls", "Win32_UI_Controls_Dialogs",
@@ -45,8 +45,8 @@ windows-sys = { version = "0.61", features = [
 lto = "thin"
 strip = "debuginfo"
 
-[dev-dependencies]
-serde_json = "1"
+[target.'cfg(target_os = "macos")'.dependencies]
+chrono = "0.4"
 
 [build-dependencies]
 tauri-build = "2"

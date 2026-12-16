@@ -1,5 +1,6 @@
 use super::*;
 use anyhow::{Context, Result, ensure};
+#[cfg(windows)]
 use std::{fs, os::windows::ffi::OsStrExt};
 use tauri::ipc::Response;
 
@@ -57,6 +58,7 @@ pub(super) fn cancel_preview(state: State<'_, Desktop>, request: u32) {
 }
 
 // 외부 앱이 ZipLit 종료 뒤에도 읽을 수 있게 별도 복사본을 둔다.
+#[cfg(windows)]
 fn prune_copies(root: &Path) {
     let Ok(entries) = fs::read_dir(root) else {
         return;
@@ -70,6 +72,7 @@ fn prune_copies(root: &Path) {
     }
 }
 
+#[cfg(windows)]
 pub(super) fn clear_protected(state: &Desktop) {
     for path in state.protected_copies.lock().unwrap().drain(..) {
         prune_copy(&path, false);
@@ -77,6 +80,7 @@ pub(super) fn clear_protected(state: &Desktop) {
 }
 
 // 잠긴 복사본은 표식을 유지해 다음 정리 때 다시 시도해요.
+#[cfg(windows)]
 fn prune_copy(path: &Path, expired_only: bool) {
     let Ok(meta) = fs::symlink_metadata(&path) else {
         return;
@@ -123,6 +127,7 @@ fn prune_copy(path: &Path, expired_only: bool) {
     let _ = fs::remove_dir(path);
 }
 
+#[cfg(windows)]
 #[derive(Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub(super) enum OpenResult {
@@ -131,6 +136,7 @@ pub(super) enum OpenResult {
     ExtractOnly,
 }
 
+#[cfg(windows)]
 fn requires_extraction(path: &Path, wide: &[u16]) -> bool {
     use windows_sys::Win32::UI::Shell::AssocIsDangerous;
     if let Some(ext) = path.extension() {
@@ -149,6 +155,7 @@ fn requires_extraction(path: &Path, wide: &[u16]) -> bool {
     }
 }
 
+#[cfg(windows)]
 fn launch_document(path: &Path, wide: &[u16]) -> Result<OpenResult> {
     use windows_sys::Win32::UI::{
         Shell::{OAIF_EXEC, OPENASINFO, SE_ERR_NOASSOC, SHOpenWithDialog, ShellExecuteW},
@@ -189,6 +196,7 @@ fn launch_document(path: &Path, wide: &[u16]) -> Result<OpenResult> {
     Ok(OpenResult::Opened)
 }
 
+#[cfg(windows)]
 #[tauri::command]
 pub(super) async fn open_entry(
     app: AppHandle,
@@ -272,7 +280,7 @@ pub(super) async fn open_entry(
     .map_err(archive_error)
 }
 
-#[cfg(test)]
+#[cfg(all(test, windows))]
 mod tests {
     use super::*;
 
@@ -296,6 +304,7 @@ mod tests {
     }
 }
 
+#[cfg(windows)]
 #[test]
 fn protected_cleanup_only_removes_marked_copy() {
     let dir = tempfile::tempdir().unwrap();

@@ -1,15 +1,20 @@
 //! 앱과 탐색기 확장은 같은 사용자 설정을 읽는다. 탐색기는 메뉴를 열 때마다 다시 읽는다.
 use std::{collections::HashMap, sync::LazyLock};
+#[cfg(windows)]
 use windows_sys::Win32::{Globalization::GetUserDefaultUILanguage, System::Registry::*};
+#[cfg(windows)]
 use windows_sys::core::w;
 
 type Catalog = HashMap<String, HashMap<String, String>>;
 static TEXT: LazyLock<Catalog> = LazyLock::new(|| {
     serde_json::from_str(include_str!("../../locales.json")).expect("locales.json")
 });
+#[cfg(windows)]
 const KEY: *const u16 = w!("Software\\AgentLit\\ZipLit");
+#[cfg(windows)]
 const VALUE: *const u16 = w!("Language");
 
+#[cfg(windows)]
 fn system(id: u16) -> &'static str {
     // 정확한 LANGID를 먼저 찾고, 지역 구분이 없는 기본 언어로 넘어간다.
     for wanted in [format!("{id:04x}"), format!("{:02x}", id & 0x3ff)] {
@@ -25,6 +30,7 @@ fn system(id: u16) -> &'static str {
     "en"
 }
 
+#[cfg(windows)]
 pub(super) fn legacy_preference() -> String {
     let mut buf = [0u16; 32];
     let mut bytes = std::mem::size_of_val(&buf) as u32;
@@ -51,6 +57,7 @@ pub(super) fn legacy_preference() -> String {
 }
 
 // 패키지 가상화로 레지스트리가 갈리므로 앱과 탐색기가 같은 사용자 파일을 읽는다.
+#[cfg(windows)]
 pub(super) fn shared_path() -> Option<std::path::PathBuf> {
     let local = std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA")?);
     if !local.is_absolute() {
@@ -86,7 +93,20 @@ pub fn current() -> String {
 
 pub fn resolve(code: String) -> String {
     if code == "auto" {
-        system(unsafe { GetUserDefaultUILanguage() }).into()
+        #[cfg(windows)]
+        {
+            system(unsafe { GetUserDefaultUILanguage() }).into()
+        }
+        #[cfg(target_os = "macos")]
+        {
+            let locale = std::env::var("LANG").unwrap_or_default();
+            match locale.split(['_', '-', '.']).next().unwrap_or("") {
+                "zh" if locale.contains("TW") || locale.contains("HK") => "zh-Hant".into(),
+                "zh" => "zh-Hans".into(),
+                lang if TEXT.contains_key(lang) => lang.into(),
+                _ => "en".into(),
+            }
+        }
     } else {
         code
     }
@@ -99,7 +119,17 @@ pub fn translate<'a>(code: &str, key: &'a str) -> &'a str {
         .map_or(key, String::as_str)
 }
 
-#[cfg(test)]
+#[cfg(target_os = "macos")]
+pub(super) fn shared_path() -> Option<std::path::PathBuf> {
+    Some(std::env::home_dir()?.join("Library/Application Support/net.agentlit.ziplit/language.txt"))
+}
+
+#[cfg(target_os = "macos")]
+pub(super) fn legacy_preference() -> String {
+    "auto".into()
+}
+
+#[cfg(all(test, windows))]
 mod tests {
     use super::*;
     #[test]

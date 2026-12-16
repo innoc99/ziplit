@@ -3,5 +3,5 @@ pub mod browser;
 pub mod format_name;
 pub mod formats;
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 pub mod language;

@@ -1,5 +1,6 @@
 #![cfg(windows)]
 
+mod drop_target;
 #[path = "../../src/format_name.rs"]
 mod format_name;
 #[path = "../../src/language/reader.rs"]
@@ -163,7 +164,9 @@ impl IExplorerCommand_Impl for ArchiveCommand_Impl {
 }
 
 #[implement(IClassFactory)]
-struct Factory;
+struct Factory {
+    drop_handler: bool,
+}
 
 impl IClassFactory_Impl for Factory_Impl {
     fn CreateInstance(
@@ -178,6 +181,11 @@ impl IClassFactory_Impl for Factory_Impl {
         unsafe { result.write(ptr::null_mut()) };
         if outer.as_ref().is_some() {
             return Err(CLASS_E_NOAGGREGATION.into());
+        }
+        if self.drop_handler {
+            let handler: windows::Win32::System::Ole::IDropTarget =
+                drop_target::ZipDrop::default().into();
+            return unsafe { handler.query(iid, result).ok() };
         }
         let command: IExplorerCommand = ArchiveCommand.into();
         unsafe { command.query(iid, result).ok() }
@@ -198,10 +206,11 @@ unsafe extern "system" fn DllGetClassObject(
         return E_POINTER;
     }
     unsafe { result.write(ptr::null_mut()) };
-    if unsafe { *clsid } != CLSID {
+    let drop_handler = unsafe { *clsid } == drop_target::ID;
+    if !drop_handler && unsafe { *clsid } != CLSID {
         return CLASS_E_CLASSNOTAVAILABLE;
     }
-    let factory: IClassFactory = Factory.into();
+    let factory: IClassFactory = Factory { drop_handler }.into();
     unsafe { factory.query(iid, result) }
 }
 

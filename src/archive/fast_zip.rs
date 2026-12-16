@@ -128,6 +128,20 @@ fn blocks(
     Ok(DataDescriptorOutput::new(crc.finalize(), done))
 }
 
+#[cfg(not(windows))]
+fn encode(data: &[u8], last: bool) -> Result<Vec<u8>> {
+    // 분할 블록은 바이트 경계에서 끝내고 마지막 블록만 스트림을 종료한다.
+    let mut encoder = flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::fast());
+    encoder.write_all(data)?;
+    if last {
+        Ok(encoder.finish()?)
+    } else {
+        encoder.flush()?;
+        Ok(std::mem::take(encoder.get_mut()))
+    }
+}
+
+#[cfg(windows)]
 fn encode(data: &[u8], last: bool) -> Result<Vec<u8>> {
     use isal_sys::igzip_lib as isa;
     let mut state = Box::<isa::isal_zstream>::new_uninit();

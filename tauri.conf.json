@@ -28,7 +28,8 @@
     "publisher": "AgentLit",
     "copyright": "Copyright (c) 2026 AgentLit",
     "icon": [
-      "package/Assets/ZipLit.ico"
+      "package/Assets/ZipLit.ico",
+      "package/Assets/Square150x150Logo.png"
     ]
   }
 }

@@ -167,3 +167,48 @@ fn protected_replacement_and_conversion() -> Result<()> {
     assert_eq!(fs::read(out.path.join("doc.txt"))?, b"edited outside");
     Ok(())
 }
+
+#[test]
+fn dropped_files_and_folder_preserve_originals_and_reject_self() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let zip = dir.path().join("대상.ZIP");
+    let original = dir.path().join("기존.txt");
+    let file = dir.path().join("다른 자료.txt");
+    let folder = dir.path().join("새 폴더");
+    fs::create_dir(&folder)?;
+    fs::write(&original, b"old")?;
+    fs::write(&file, b"new")?;
+    fs::write(folder.join("child.txt"), b"child")?;
+    create(&zip, &[original], None)?;
+    let index = Index::read(&zip)?;
+    let add = |sources| Edit::Add {
+        folder: String::new(),
+        sources,
+    };
+    edit_zip(
+        &zip,
+        &index.revision,
+        &add(vec![file.clone(), folder.clone()]),
+        None,
+        &false.into(),
+        |_, _, _| {},
+    )?;
+    let after = fs::read(&zip)?;
+    for source in [zip.clone(), file.clone(), dir.path().to_owned()] {
+        assert!(change(&zip, add(vec![source]), None).is_err());
+        assert_eq!(fs::read(&zip)?, after);
+    }
+    assert_eq!(fs::read(file)?, b"new");
+    assert_eq!(fs::read(folder.join("child.txt"))?, b"child");
+    let out = archive::extract(
+        &zip,
+        &[],
+        archive::Destination::Named(dir.path()),
+        &false.into(),
+        |_, _| {},
+    )?;
+    assert_eq!(fs::read(out.path.join("기존.txt"))?, b"old");
+    assert_eq!(fs::read(out.path.join("다른 자료.txt"))?, b"new");
+    assert_eq!(fs::read(out.path.join("새 폴더/child.txt"))?, b"child");
+    Ok(())
+}

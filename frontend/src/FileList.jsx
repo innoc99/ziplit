@@ -51,6 +51,7 @@ export default function FileList({
   setSelection,
   activate,
   dragOut,
+  addToZip,
   onContext,
   grid,
   thumbnails,
@@ -63,13 +64,13 @@ export default function FileList({
   empty,
   emptyIcon: EmptyIcon,
   locationKey,
+  viewport,
 }) {
   const rows = useMemo(() => parentAction
     ? [{ target: null, name: parentAction === "exit" ? t("압축 파일 밖으로") : t("상위 폴더"), navigation: parentAction }, ...files]
     : files, [files, parentAction]);
   const gesture = useRef(null), suppressClick = useRef(false);
-  const viewport = useRef(null),
-    anchor = useRef();
+  const anchor = useRef();
   const [cursor, setCursor] = useState();
   const listId = React.useId();
   const [top, setTop] = useState(0),
@@ -193,6 +194,7 @@ export default function FileList({
                 key={r.navigation ? "navigation" : "file:" + rowId(r)}
                 role="option"
                 id={listId + "-" + i}
+                data-zip={addToZip && r.archive && !r.directory && /\.zip$/i.test(r.target) ? r.target : undefined}
                 data-current={i === activeIndex || undefined}
                 aria-label={r.navigation ? r.name : undefined}
                 title={r.navigation ? r.name : undefined}
@@ -208,13 +210,24 @@ export default function FileList({
                 onPointerDown={e => {
                   suppressClick.current = false;
                   gesture.current = null;
-                  if (!dragOut || r.navigation || e.button !== 0 || e.pointerType !== "mouse") return;
+                  if ((!dragOut && !addToZip) || r.navigation || e.button !== 0 || e.pointerType !== "mouse") return;
                   gesture.current = { x: e.clientX, y: e.clientY, id: e.pointerId };
                   e.currentTarget.setPointerCapture(e.pointerId);
                 }}
                 onPointerMove={e => {
                   const g = gesture.current;
                   if (!g || g.id !== e.pointerId || !(e.buttons & 1) || Math.max(Math.abs(e.clientX-g.x), Math.abs(e.clientY-g.y)) < 5) return;
+                  if (addToZip) {
+                    g.dragging = true;
+                    const row = document.elementFromPoint(e.clientX, e.clientY)?.closest("[data-zip]");
+                    const target = row && viewport.current.contains(row) && row !== e.currentTarget ? row : null;
+                    if (g.target !== target) {
+                      g.target?.removeAttribute("data-adding");
+                      g.target = target;
+                      target?.setAttribute("data-adding", "");
+                    }
+                    return;
+                  }
                   gesture.current = null;
                   suppressClick.current = true;
                   e.currentTarget.releasePointerCapture(e.pointerId);
@@ -222,8 +235,21 @@ export default function FileList({
                   if (!selected.has(rowId(r))) choose(i);
                   dragOut(group.map(f => f.target));
                 }}
-                onPointerUp={() => { gesture.current = null; }}
-                onPointerCancel={() => { gesture.current = null; }}
+                onPointerUp={e => {
+                  const g = gesture.current;
+                  gesture.current = null;
+                  g?.target?.removeAttribute("data-adding");
+                  if (!g?.dragging) return;
+                  suppressClick.current = true;
+                  const row = document.elementFromPoint(e.clientX, e.clientY)?.closest("[data-zip]");
+                  if (!row || row !== g.target) return;
+                  const group = selected.has(rowId(r)) ? files.filter(f => selected.has(rowId(f))) : [r];
+                  addToZip?.(row.dataset.zip, group.map(f => f.target));
+                }}
+                onLostPointerCapture={() => {
+                  gesture.current?.target?.removeAttribute("data-adding");
+                  gesture.current = null;
+                }}
                 onClick={(e) => {
                   if (suppressClick.current) { suppressClick.current = false; return; }
                   viewport.current.focus();

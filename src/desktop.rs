@@ -7,10 +7,16 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[cfg(windows)]
+use crate::app::date_label;
+#[cfg(target_os = "macos")]
+use crate::macos::date_label;
 use serde::Serialize;
+#[cfg(windows)]
 mod drag;
 mod entries;
 mod preview;
+#[cfg(windows)]
 mod recycle;
 use tauri::{AppHandle, Emitter, Manager, State};
 use ziplit::{
@@ -20,7 +26,9 @@ use ziplit::{
 };
 
 #[tauri::command]
-fn mac_metadata_setting() -> bool { archive::mac_metadata::included() }
+fn mac_metadata_setting() -> bool {
+    archive::mac_metadata::included()
+}
 
 #[tauri::command]
 fn save_mac_metadata_setting(include: bool) -> Result<(), String> {
@@ -29,11 +37,15 @@ fn save_mac_metadata_setting(include: bool) -> Result<(), String> {
 
 #[derive(Default)]
 struct Desktop {
+    #[cfg(windows)]
     completed_extract: Mutex<Option<recycle::Receipt>>,
+    #[cfg(windows)]
     prepared_drag: Mutex<Option<drag::Prepared>>,
+    #[cfg(windows)]
     protected_copies: Mutex<Vec<PathBuf>>,
     copies: Mutex<std::collections::BTreeMap<String, entries::OpenCopy>>,
     startup: Option<PathBuf>,
+    additions: Mutex<Vec<PathBuf>>,
     index: Mutex<Option<(PathBuf, Arc<Index>)>>,
     job: Mutex<Option<Arc<AtomicBool>>>,
     preview_request: Mutex<Option<(u32, Arc<AtomicBool>)>>,
@@ -70,8 +82,11 @@ fn build_timestamp() -> &'static str {
 }
 
 #[tauri::command]
-fn initial_path(state: State<'_, Desktop>) -> Option<PathBuf> {
-    state.startup.clone()
+fn initial_path(state: State<'_, Desktop>) -> (Option<PathBuf>, Vec<PathBuf>) {
+    (
+        state.startup.clone(),
+        std::mem::take(&mut *state.additions.lock().unwrap()),
+    )
 }
 
 #[tauri::command]
@@ -142,7 +157,7 @@ async fn browse(
                             archive,
                             size,
                             packed,
-                            modified: modified.and_then(super::app::date_label),
+                            modified: modified.and_then(date_label),
                         })
                     },
                 )
@@ -215,6 +230,7 @@ async fn perform_job(
             return Err(crate::messages::t("다른 작업이 진행 중이에요.").into());
         }
         *job = Some(cancel.clone());
+        #[cfg(windows)]
         state.completed_extract.lock().unwrap().take();
     }
     let handle = app.clone();
@@ -256,7 +272,10 @@ async fn perform_job(
             }
         };
         let mut skipped = 0;
+        #[cfg(windows)]
         let mut receipt = None;
+        #[cfg(target_os = "macos")]
+        let receipt = None;
         let summary = match kind.as_str() {
             "edit" => archive::edit::edit_zip(
                 input()?,
@@ -307,6 +326,7 @@ async fn perform_job(
             )?,
             "extract" => {
                 let source = input()?;
+                #[cfg(windows)]
                 let candidate = if items.is_empty() {
                     recycle::Receipt::capture(source).ok()
                 } else {
@@ -346,13 +366,16 @@ async fn perform_job(
                     skipped = omitted;
                     result
                 };
-                let eligible = candidate.filter(|r| skipped == 0 && r.unchanged());
-                receipt = eligible.as_ref().map(|r| r.id.clone());
-                *state_app
-                    .state::<Desktop>()
-                    .completed_extract
-                    .lock()
-                    .unwrap() = eligible;
+                #[cfg(windows)]
+                {
+                    let eligible = candidate.filter(|r| skipped == 0 && r.unchanged());
+                    receipt = eligible.as_ref().map(|r| r.id.clone());
+                    *state_app
+                        .state::<Desktop>()
+                        .completed_extract
+                        .lock()
+                        .unwrap() = eligible;
+                }
                 result
             }
             "verify" => {
@@ -360,8 +383,20 @@ async fn perform_job(
             }
             _ => anyhow::bail!("알 수 없는 작업이에요."),
         };
+        if matches!(kind.as_str(), "edit" | "apply") {
+            let state = state_app.state::<Desktop>();
+            let mut cache = state.index.lock().unwrap();
+            if cache.as_ref().is_some_and(|(p, _)| p == &summary.path) {
+                cache.take();
+            }
+        }
         if options.reveal && kind == "extract" && summary.path.is_dir() {
             // 폴더 열기 실패가 완료된 압축 풀기를 실패로 바꾸지 않아요.
+            #[cfg(target_os = "macos")]
+            let _ = std::process::Command::new("/usr/bin/open")
+                .arg(&summary.path)
+                .spawn();
+            #[cfg(windows)]
             if let Some(root) = std::env::var_os("SystemRoot") {
                 let _ = std::process::Command::new(PathBuf::from(root).join("explorer.exe"))
                     .arg(&summary.path)
@@ -413,6 +448,14 @@ fn archive_extensions() -> Vec<&'static str> {
 }
 
 #[tauri::command]
+async fn zip_revision(source: PathBuf) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || archive::edit::revision(&source))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(archive_error)
+}
+
+#[tauri::command]
 fn drop_opens(path: &Path, home: bool) -> bool {
     if path.is_dir() {
         !home
@@ -444,16 +487,18 @@ fn set_language(code: String) -> Result<(String, String), String> {
     Ok(language_settings())
 }
 
-pub fn run(startup: Option<PathBuf>) {
+pub fn run(startup: Option<PathBuf>, additions: Vec<PathBuf>) {
     tauri::Builder::default()
-        .setup(|app| {
-            if let Some(window) = app.get_webview_window("main") {
+        .setup(|_app| {
+            #[cfg(windows)]
+            if let Some(window) = _app.get_webview_window("main") {
                 crate::app::set_window_icons(window.hwnd()?.0);
             }
             Ok(())
         })
         .manage(Desktop {
             startup,
+            additions: Mutex::new(additions),
             ..Default::default()
         })
         .plugin(tauri_plugin_dialog::init())
@@ -466,11 +511,17 @@ pub fn run(startup: Option<PathBuf>) {
             initial_path,
             browse,
             drop_opens,
+            zip_revision,
+            #[cfg(windows)]
             recycle::recycle_original,
+            #[cfg(windows)]
             drag::prepare_drag,
+            #[cfg(windows)]
             drag::start_drag,
+            #[cfg(windows)]
             drag::discard_drag,
             entries::archive_entries,
+            #[cfg(windows)]
             entries::normalize_zip_filename,
             mac_metadata_setting,
             save_mac_metadata_setting,
@@ -481,10 +532,12 @@ pub fn run(startup: Option<PathBuf>) {
             perform_job,
             preview::preview_entry,
             preview::cancel_preview,
+            #[cfg(windows)]
             preview::open_entry,
             cancel_job
         ])
         .on_window_event(|window, event| {
+            #[cfg(windows)]
             if let tauri::WindowEvent::Destroyed = event {
                 preview::clear_protected(&window.state::<Desktop>());
             }

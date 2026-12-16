@@ -38,6 +38,12 @@
 
 ![처리한 파일 수와 용량, 진행률, 취소 버튼이 보이는 상태 표시줄](./docs/screenshots/progress.png)
 
+### 기존 ZIP에 파일 추가하기
+
+- **Windows 탐색기**에서 파일이나 폴더를 ZipLit에 연결된 ZIP 아이콘 위에 놓으면 ZIP 최상위에 복사해요. 아래의 탐색기 드롭 등록이 필요해요.
+- **macOS Finder**에서는 대상 ZIP 하나와 추가할 항목을 함께 선택한 뒤 우클릭하고 **빠른 동작 → ZipLit - ZIP에 추가**를 실행해요. Finder의 일반 ZIP 아이콘에는 직접 드롭할 수 없어요. ZIP 안에 다른 ZIP을 넣을 때는 앱으로 끌어 놓으세요.
+- **ZipLit**의 파일 목록에서는 ZIP 위에 놓으면 최상위에, ZIP을 열고 목록에 놓으면 현재 폴더에 추가해요. 같은 이름이 있거나 ZIP 자신이 포함되면 원본을 유지하고 작업을 중단해요.
+
 ### 압축 안에서 편집하고 찾기
 
 단일 ZIP을 연 뒤 **편집** 메뉴나 항목 우클릭으로 파일·폴더를 추가하거나 이름 변경·삭제를 할 수 있어요. 코멘트도 편집 메뉴에서 바꿔요. 기본 앱에서 문서를 수정하고 ZipLit으로 돌아오면 확인 후 반영할 수 있어요. **외부 수정본 확인**으로 다시 확인할 수도 있어요. ZIP은 새 내용을 검사한 후에 교체해요.
@@ -116,6 +122,14 @@ pwsh -NoProfile -File .\scripts\package.ps1
 ```powershell
 Add-AppxPackage -Register (Resolve-Path .\target\windows-package\layout\AppxManifest.xml).Path
 ```
+
+### 탐색기 드롭 등록
+
+이 버전의 Windows 패키지를 설치한 후 같은 사용자로 `.\scripts\register-zip-drop.ps1`을 실행해요. 설치 경로가 달라지면 다시 등록하세요. ZIP 기본 앱은 바꾸지 않으므로 Windows 설정에서 `.zip`이 ZipLit에 연결되어 있어야 해요.
+
+### macOS 개발용 빌드
+
+Xcode 명령줄 도구, Rust, Node.js와 Python 3이 설치된 Mac에서 `python3 scripts/package-macos.py`를 실행해요. `target/macos/ZipLit.app`을 응용 프로그램 폴더에 복사하고 한 번 실행하세요. 같은 빌드 폴더의 `ZipLit - ZIP에 추가.workflow`를 더블클릭해 빠른 동작을 설치해요. 로컬 테스트용 서명만 적용돼요.
 
 ## 번역 기여
 

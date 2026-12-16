@@ -38,6 +38,7 @@ import { Button, Modal } from "./ui.jsx";
 import FileList, { basename, bytes, rowId, fileKind } from "./FileList.jsx";
 import DocumentMenu from "./DocumentMenu.jsx";
 import Preview from "./Preview.jsx";
+import { dropPoint, zipTarget, mac } from "./zipDrop.js";
 import "./style.css";
 
 const getPlaces = () => [
@@ -174,6 +175,7 @@ function App({ initialMode }) {
     request = useRef(0),
     job = useRef(false),
     search = useRef(null),
+    fileViewport = useRef(null),
     address = useRef(null),
     live = useRef({});
   const collection = ["recent", "favorites"].includes(where.place),
@@ -306,6 +308,7 @@ function App({ initialMode }) {
           modified: r?.modified ?? null,
         });
       }
+      return next;
     } catch (e) {
       if (id !== request.current) return;
       if (e === "ZIP_PASSWORD_REQUIRED" || e === "ZIP_PASSWORD_INVALID") {
@@ -377,6 +380,7 @@ function App({ initialMode }) {
   }
   async function work(kind, source, destination, items, password, verifyAfter = false, extra = {}) {
     if (job.current || (kind === "create" ? !destination : !source)) return;
+    const navigation = request.current;
     job.current = true;
     setBusy(true);
     setReceipt(null);
@@ -395,7 +399,8 @@ function App({ initialMode }) {
       });
       setProgress(current => ({ ...current, percent: 100 }));
       await Promise.all([
-        kind === "verify" || (kind === "extract" && archive) ? null : navigate(where, { refresh: true }),
+        navigation !== request.current || kind === "verify" || (kind === "extract" && archive)
+          ? null : navigate(nav.current.entries[nav.current.at] ?? where, { refresh: true }),
         new Promise(resolve => setTimeout(resolve, 200)),
       ]);
       const path = result.path ?? result;
@@ -524,8 +529,23 @@ function App({ initialMode }) {
         .catch((e) => setError(String(e)));
   }
   live.current = {
+    target: (x, y) => {
+      if (loading || job.current || dialog || error || context) return null;
+      return zipTarget(document.elementFromPoint(x, y), fileViewport.current, archive && listing);
+    },
+    add: async (source, paths) => {
+      if (job.current || dialog || loading || error || !paths.length) return;
+      const navigation = request.current;
+      try {
+        const revision = archive ? listing.revision : await invoke("zip_revision", { source });
+        if (navigation !== request.current || job.current) return;
+        await work("edit", source, null, [], undefined, false, {
+          revision, edit: { action: "add", folder: archive ? listing.member : "", sources: paths },
+        });
+      } catch (e) { setError(String(e)); }
+    },
     drop: async (paths) => {
-      if (!paths.length || job.current || dialog) return;
+      if (!paths.length || job.current || dialog || loading || error || context) return;
       if (paths.length === 1) {
         try {
           const p = paths[0];
@@ -600,8 +620,15 @@ function App({ initialMode }) {
       );
     }
     invoke("initial_path")
-      .then((p) => {
-        if (mounted) navigate(p ? { path: p } : { place: "home" });
+      .then(async (startup) => {
+        const [path, additions] = Array.isArray(startup) ? startup : [startup, []];
+        if (!mounted) return;
+        const next = await navigate(path ? { path } : { place: "home" });
+        if (mounted && additions.length && next?.archive) {
+          await work("edit", path, null, [], undefined, false, {
+            revision: next.revision, edit: { action: "add", folder: "", sources: additions },
+          });
+        }
       })
       .catch((e) => setError(String(e)));
     subscribe(listen("archive-progress", (e) => setProgress(e.payload)));
@@ -610,9 +637,21 @@ function App({ initialMode }) {
         setNotice(t("작업이 끝나거나 취소된 뒤 창을 닫을 수 있어요.")),
       ),
     );
+    let highlighted;
+    function markTarget(target) {
+      if (highlighted === target?.element) return;
+      highlighted?.removeAttribute("data-adding");
+      highlighted = target?.element;
+      highlighted?.setAttribute("data-adding", "");
+    }
     subscribe(
       getCurrentWebview().onDragDropEvent((e) => {
-        if (e.payload.type === "drop") live.current.drop(e.payload.paths);
+        const { type, position, paths } = e.payload;
+        const target = position && live.current.target(...dropPoint(position, window.devicePixelRatio));
+        markTarget(type === "drop" ? null : target);
+        if (type !== "drop") return;
+        if (target) live.current.add(target.path, paths);
+        else live.current.drop(paths);
       }),
     );
     const key = (e) => live.current.key(e);
@@ -624,6 +663,7 @@ function App({ initialMode }) {
     window.addEventListener("keydown", key);
     return () => {
       mounted = false;
+      markTarget(null);
       stops.forEach((f) => f());
       window.removeEventListener("keydown", keyboard, true);
       window.removeEventListener("pointerdown", pointer, true);
@@ -718,7 +758,7 @@ function App({ initialMode }) {
     setFavorites(old => keep("favorites", replace(old)));
     await navigate(where, {refresh:true, highlight:target});
   }
-  const repairName = !archive && picked?.archive && /\.zip$/i.test(picked.name) && picked.name !== picked.name.normalize("NFC")
+  const repairName = !mac && !archive && picked?.archive && /\.zip$/i.test(picked.name) && picked.name !== picked.name.normalize("NFC")
     ? [{label:t("파일명 자소 합치기"),run:()=>editPrompt("normalize-zip","파일명 자소 합치기",{
         source:picked.target,detail:picked.name+" → "+picked.name.normalize("NFC"),button:"이름 변경"
       })}] : [];
@@ -834,6 +874,7 @@ function App({ initialMode }) {
               ? (archive && !listing.member ? "exit" : "up")
               : null}
             grid={grid} thumbnails={thumbnails} source={listing.path} showPaths={deep} onContext={showContext}
+            viewport={fileViewport}
             onUp={report(up)}
             {...{
               rows,
@@ -841,7 +882,8 @@ function App({ initialMode }) {
               select,
               setSelection,
               activate: report(activate),
-              dragOut: archive && !busy ? dragOut : null,
+              dragOut: archive && !busy && !mac ? dragOut : null,
+              addToZip: !archive && !busy && !loading ? (path, paths) => live.current.add(path, paths) : null,
               sort,
               archive,
               loading: loading || (deep && !deepRows),

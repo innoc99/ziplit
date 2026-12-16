@@ -52,7 +52,28 @@ mod preference {
 #[cfg(windows)]
 pub use preference::{included, save};
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+fn setting() -> std::io::Result<std::path::PathBuf> {
+    Ok(std::env::home_dir()
+        .ok_or_else(|| std::io::Error::other("설정 경로를 찾을 수 없어요."))?
+        .join("Library/Application Support/net.agentlit.ziplit/include-mac"))
+}
+
+#[cfg(target_os = "macos")]
+pub fn save(include: bool) -> std::io::Result<()> {
+    let path = setting()?;
+    std::fs::create_dir_all(path.parent().unwrap())?;
+    std::fs::write(path, [u8::from(include)])
+}
+
+#[cfg(target_os = "macos")]
+pub fn included() -> bool {
+    setting()
+        .and_then(std::fs::read)
+        .is_ok_and(|bytes| bytes == [1])
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn included() -> bool {
     false
 }

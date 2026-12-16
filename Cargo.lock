@@ -5202,6 +5202,7 @@ name = "ziplit"
 version = "0.2.6"
 dependencies = [
  "anyhow",
+ "chrono",
  "crc32fast",
  "encoding_rs",
  "flate2",

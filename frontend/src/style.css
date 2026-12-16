@@ -236,6 +236,10 @@ article { flex: 1; }
 .columns button:hover, .viewport .file-row:hover {
   background: var(--hover);
 }
+[data-adding] {
+  box-shadow: inset 0 0 0 2px var(--accent);
+  cursor: copy;
+}
 .viewport .file-row[aria-selected="true"] {
   background: var(--selection);
 }

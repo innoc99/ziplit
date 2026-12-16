@@ -8,14 +8,14 @@ pub(super) fn item(i: &archive::Item) -> Entry {
     Entry {
         ordinal: i.ordinal,
         view: i.ordinal.map(|_| archive::preview_kind(&i.name)),
-        external: i.ordinal.is_some() && archive::external_allowed(&i.name),
+        external: cfg!(windows) && i.ordinal.is_some() && archive::external_allowed(&i.name),
         name: i.name.clone(),
         target: i.path.clone(),
         directory: i.directory,
         archive: false,
         size: i.size,
         packed: i.packed,
-        modified: i.modified.and_then(super::super::app::date_label),
+        modified: i.modified.and_then(date_label),
     }
 }
 
@@ -32,11 +32,13 @@ pub(super) async fn archive_entries(
         .map_err(|e| e.to_string())
 }
 
+#[cfg(windows)]
 #[tauri::command]
 pub(super) fn normalize_zip_filename(source: PathBuf) -> Result<PathBuf, String> {
     rename_zip_leaf(&source).map_err(crate::messages::error)
 }
 
+#[cfg(windows)]
 fn rename_zip_leaf(source: &Path) -> Result<PathBuf> {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Storage::FileSystem::MoveFileW;
@@ -138,7 +140,9 @@ pub(super) async fn thumbnail(
 pub(super) fn digest(p: &Path) -> Result<String> {
     use std::fmt::Write as _;
     let meta = fs::symlink_metadata(p)?;
+    #[cfg(windows)]
     use std::os::windows::fs::MetadataExt;
+    #[cfg(windows)]
     ensure!(
         meta.is_file()
             && meta.file_attributes()
@@ -146,6 +150,8 @@ pub(super) fn digest(p: &Path) -> Result<String> {
                 == 0,
         "일반 파일이나 폴더를 선택해 주세요."
     );
+    #[cfg(target_os = "macos")]
+    ensure!(meta.is_file(), "일반 파일이나 폴더를 선택해 주세요.");
     let mut hash = Sha256::new();
     io::copy(&mut fs::File::open(p)?, &mut hash)?;
     let mut value = String::with_capacity(64);
@@ -262,6 +268,7 @@ pub(super) fn apply_copy(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(windows)]
     #[test]
     fn rename_decomposed_zip_keeps_original_on_collision() -> Result<()> {
         let temp = tempfile::tempdir()?;
