@@ -157,7 +157,8 @@ function App({ initialMode }) {
     [path, setPath] = useState(""),
     [query, setQuery] = useState(""),
     [sort, setSort] = useState({ key: "name", asc: true });
-  const [selection, setSelection] = useState(new Set()),
+  const [selection, setSelectionState] = useState(new Set()),
+    [previewClosed, setPreviewClosed] = useState(false),
     [busy, setBusy] = useState(false),
     [cancelling, setCancelling] = useState(false),
     [loading, setLoading] = useState(true),
@@ -170,6 +171,7 @@ function App({ initialMode }) {
     [recent, setRecent] = useState(() => read("recent")),
     [favorites, setFavorites] = useState(() => read("favorites"));
   const [receipt,setReceipt] = useState(null);
+  const [restoredView, setRestoredView] = useState(null);
   const readyDrag = useRef(null);
   const nav = useRef({ entries: [], at: -1 }),
     request = useRef(0),
@@ -182,6 +184,8 @@ function App({ initialMode }) {
     currentLabel = places.find(([k]) => k === where.place)?.[1];
   const [flat, setFlat] = useState(false), [ext, setExt] = useState("");
   const [grid, setGrid] = useState(false), [thumbnails, setThumbnails] = useState(true);
+  const currentView = useRef(null);
+  currentView.current = { where, query, flat, ext, grid, sort, selection, previewClosed };
   const [deepRows, setDeepRows] = useState(null), [context, setContext] = useState(null);
   const tracked = useRef(new Set()), skippedChanges = useRef(new Set());
   const deep = listing.archive && !collection && (flat || Boolean(query.trim()));
@@ -190,15 +194,16 @@ function App({ initialMode }) {
     let active = true;
     setDeepRows(null);
     if (deep) invoke("archive_entries", {source:listing.path, folder:scopeFolder || ""}).then(value => {
-      if (active) setDeepRows(value);
+      if (active) setDeepRows({ listing, scopeFolder, rows: value });
     }).catch(e => {if (active) setError(String(e));});
     return () => { active = false; };
   }, [deep, scopeFolder, listing]);
+  const expandedRows = deepRows?.listing === listing && deepRows.scopeFolder === scopeFolder ? deepRows.rows : null;
   const raw = collection
     ? where.place === "recent"
       ? recent
       : favorites
-    : deep ? (deepRows || []) : listing.rows;
+    : deep ? (expandedRows || []) : listing.rows;
   const searchText = query.trim().normalize("NFC").toLocaleLowerCase();
   const rows = useMemo(
     () =>
@@ -224,7 +229,7 @@ function App({ initialMode }) {
   const selected = rows.filter((r) => selection.has(rowId(r))),
     picked = selected.length === 1 ? selected[0] : null;
   const archive = listing.archive && !collection;
-  const preview = archive && picked?.ordinal != null ? picked : null;
+  const preview = !previewClosed && archive && picked?.ordinal != null ? picked : null;
   const title = archive ? basename(listing.path) : currentLabel || (listing.path && basename(listing.path)) || t("작업 홈");
   useEffect(() => {
     document.title = title + " — ZipLit";
@@ -250,7 +255,13 @@ function App({ initialMode }) {
       opening.current.delete(key);
     }
   }
-  const canExtract = (archive && !selection.has(null)) || picked?.archive;
+  const selectedMembers = selected.map(row => row.target);
+  const draftNameCounts = new Map();
+  for (const input of draft) {
+    const name = basename(input).normalize("NFC").toLowerCase();
+    draftNameCounts.set(name, (draftNameCounts.get(name) ?? 0) + 1);
+  }
+  const canExtract = !busy && !loading && (archive || picked?.archive);
   function remember(entry) {
     if (!loadPreferences().recent) return;
     setRecent((old) =>
@@ -279,15 +290,28 @@ function App({ initialMode }) {
             password,
           });
       if (id !== request.current) return;
-      if (at !== null) nav.current.at = at;
-      else if (!refresh) {
+      const { where: current, ...liveView } = currentView.current;
+      const view = { ...liveView, scrollTop: fileViewport.current?.scrollTop ?? 0 };
+      const sameLocation =
+        dest.path === current.path && (dest.member ?? "") === (current.member ?? "") && dest.place === current.place;
+      const restore = at !== null ? nav.current.entries[at].view : refresh && sameLocation ? view : null;
+      if (at !== null || !refresh || !sameLocation) {
         const h = nav.current;
-        h.entries.splice(h.at + 1);
-        h.entries.push(dest);
-        h.at = h.entries.length - 1;
+        if (h.at >= 0) h.entries[h.at].view = view;
+        if (at !== null) h.at = at;
+        else {
+          h.entries.splice(h.at + 1);
+          h.entries.push({ dest, view: null });
+          h.at = h.entries.length - 1;
+        }
       }
       setContext(null);
-      if (!refresh) {setFlat(false); setExt("");}
+      setFlat(restore?.flat ?? false);
+      setExt(restore?.ext ?? "");
+      if (restore) {
+        setGrid(restore.grid);
+        setSort(restore.sort);
+      }
       setWhere(dest);
       setListing(next);
       setPath(
@@ -295,8 +319,10 @@ function App({ initialMode }) {
           ? places.find(([k]) => k === dest.place)[1]
           : next.path + (next.member ? " / " + next.member : ""),
       );
-      setQuery("");
-      setSelection(new Set(highlight ? [highlight] : []));
+      setQuery(restore?.query ?? "");
+      setSelection(highlight ? new Set([highlight]) : restore?.selection ?? new Set());
+      if (restore?.previewClosed && !highlight) setPreviewClosed(true);
+      setRestoredView({ scrollTop: highlight ? null : restore?.scrollTop, focus: at !== null });
       if (next.archive && !next.member) {
         const r = dest.entry;
         remember({
@@ -323,7 +349,7 @@ function App({ initialMode }) {
   function back(delta) {
     const i = nav.current.at + delta;
     if (i >= 0 && i < nav.current.entries.length)
-      navigate(nav.current.entries[i], { at: i });
+      navigate(nav.current.entries[i].dest, { at: i });
   }
   function up() {
     if (collection) return;
@@ -400,7 +426,7 @@ function App({ initialMode }) {
       setProgress(current => ({ ...current, percent: 100 }));
       await Promise.all([
         navigation !== request.current || kind === "verify" || (kind === "extract" && archive)
-          ? null : navigate(nav.current.entries[nav.current.at] ?? where, { refresh: true }),
+          ? null : navigate(nav.current.entries[nav.current.at]?.dest ?? currentView.current.where, { refresh: true }),
         new Promise(resolve => setTimeout(resolve, 200)),
       ]);
       const path = result.path ?? result;
@@ -410,6 +436,8 @@ function App({ initialMode }) {
     } catch (e) {
       if (["extract","verify","edit","apply","convert"].includes(kind) && (e === "ZIP_PASSWORD_REQUIRED" || e === "ZIP_PASSWORD_INVALID")) {
         setDialog({ type: "unlock", kind, source, destination, items, extra, invalid: e === "ZIP_PASSWORD_INVALID" });
+      } else if (e === t("작업을 취소했어요.")) {
+        setNotice(e);
       } else {
         setError(String(e));
       }
@@ -429,7 +457,7 @@ function App({ initialMode }) {
   async function extract(members, quickPlace) {
     const source = archive ? listing.path : picked?.target;
     if (!source || job.current) return;
-    const items = archive ? (members ?? selected.filter(r=>r.target).map(r=>r.target)) : [];
+    const items = archive ? members : [];
     if (quickPlace) return work("extract",source,null,items,undefined,false,{place:quickPlace});
     const dir = await open({
       directory: true,
@@ -473,6 +501,7 @@ function App({ initialMode }) {
       clearDrag();
       if (e === "ZIP_PASSWORD_REQUIRED" || e === "ZIP_PASSWORD_INVALID")
         setDialog({type:"unlock", drag:true, source:listing.path, invalid:e === "ZIP_PASSWORD_INVALID", submit:pass => dragOut(items,pass)});
+      else if (e === t("작업을 취소했어요.")) setNotice(e);
       else setError(String(e));
     } finally {
       job.current = false;
@@ -509,6 +538,14 @@ function App({ initialMode }) {
       filters: [{ name: ext.toUpperCase(), extensions: [ext] }],
     });
     if (p) await work("create", null, p, draft, password, verifyAfter, {build});
+  }
+  function setSelection(next) {
+    setPreviewClosed(false);
+    setSelectionState(next);
+  }
+  function closePreview() {
+    setPreviewClosed(true);
+    document.querySelector('[role="listbox"]')?.focus();
   }
   function select(id, add) {
     setSelection((prev) => {
@@ -572,9 +609,9 @@ function App({ initialMode }) {
         setDialog("settings");
         return;
       }
-      if (e.key === "Escape" && preview && !job.current) {
-        setSelection(new Set());
-        document.querySelector('[role="listbox"]')?.focus();
+      if (e.key === "Escape" && !job.current && (preview || selection.size)) {
+        if (preview) closePreview();
+        else setSelection(new Set());
         return;
       }
       if (e.key === "Escape" && job.current) {
@@ -676,10 +713,17 @@ function App({ initialMode }) {
   );
   const openFile = { label: t("압축 열기…"), shortcut: "Ctrl+O", run: report(pickArchive) };
   const makeZip = { label: t("새 압축…"), disabled: busy, run: () => newArchive() };
-  const unpack = { label: t("압축 풀기…"), disabled: !canExtract || busy, run: report(() => extract()) };
+  const unpack = { label: t(archive ? "전체 풀기" : "압축 풀기…"), disabled: !canExtract, run: report(() => extract([])) };
+  const unpackSelected = {
+    label: t("선택 풀기"),
+    disabled: !canExtract || !selectedMembers.length,
+    run: report(() => extract(selectedMembers)),
+  };
   const progressLabel = progress?.verifying ? t("검사 중") : jobLabel;
   const quickExtract = [["beside","현재 폴더에 풀기"],["desktop","바탕화면에 풀기"],["downloads","다운로드에 풀기"]].map(([place,key]) => ({
-    label:t(key), disabled:!canExtract || busy, run:report(()=>extract(undefined,place))
+    label: archive ? `${t(key)} · ${t(selection.size ? "선택 풀기" : "전체 풀기")}` : t(key),
+    disabled: !canExtract || (archive && selection.size > 0 && !selectedMembers.length),
+    run: report(() => extract(selectedMembers, place)),
   }));
   const verifySource = archive ? listing.path : picked?.archive ? picked.target : null;
   const verify = { label: t("무결성 검사"), disabled: !verifySource || busy, run: () => work("verify", verifySource, null, []) };
@@ -764,10 +808,10 @@ function App({ initialMode }) {
       })}] : [];
   const rowActions = [
     {label:t("열기"), disabled:!picked || !(archive || picked.directory || picked.archive), run:report(()=>activate(picked))},
-    unpack, ...(archive ? [...editActions,propsAction] : [makeZip, ...repairName]),
+    ...(archive ? [unpackSelected, unpack, ...editActions, propsAction] : [unpack, makeZip, ...repairName]),
   ];
   const menus = [
-    { key: "f", label: t("파일"), items: [openFile, makeZip, unpack, ...quickExtract, verify, propsAction, {label:t("형식 변환…"),disabled:!archive || busy,run:()=>setDialog("convert")}, null, { label: t("창 닫기"), shortcut: "Alt+F4", run: report(() => win.close()) }] },
+    { key: "f", label: t("파일"), items: [openFile, makeZip, ...(archive ? [unpackSelected] : []), unpack, ...quickExtract, verify, propsAction, {label:t("형식 변환…"),disabled:!archive || busy,run:()=>setDialog("convert")}, null, { label: t("창 닫기"), shortcut: "Alt+F4", run: report(() => win.close()) }] },
     { key: "e", label: t("편집"), items: [
       ...editActions, null,
       { label: t("모두 선택"), shortcut: "Ctrl+A", run: selectAll }, findFile,
@@ -821,13 +865,19 @@ function App({ initialMode }) {
       </header>
       <DocumentMenu groups={menus} disabled={Boolean(dialog || error)} />
       <section className="commandbar" aria-label={t("압축 명령")}>
-        {[[FolderOpen, t("열기"), openFile], [ArchiveRestore, t("풀기"), unpack], [FilePlus2, t("새 압축"), makeZip]].map(([Icon, label, item]) =>
-          <Button key={label} variant="ghost" disabled={item.disabled} onClick={item.run} title={item.label}><Icon />{label}</Button>
+        {[[FolderOpen, t("열기"), openFile], ...(archive ? [[ArchiveRestore, unpackSelected.label, unpackSelected]] : []), [ArchiveRestore, archive ? unpack.label : t("풀기"), unpack], [FilePlus2, t("새 압축"), makeZip]].map(([Icon, label, item]) =>
+          <Button key={label} className={item === makeZip ? "new-archive" : undefined} variant="ghost" disabled={item.disabled} onClick={item.run} title={item.label}><Icon aria-hidden="true" /><span>{label}</span></Button>
         )}
         {ext && <Button size="normal" onClick={()=>setExt("")} title={t("필터 해제")}>.{ext} ×</Button>}
-        <label className="field search"><Search />
+        <div className="field search" onMouseDown={event => {
+          if (!event.target.closest("input, button")) {
+            event.preventDefault();
+            search.current?.focus();
+          }
+        }}><Search aria-hidden="true" />
           <input aria-label={t("파일 검색")} ref={search} placeholder={t("찾기 (Ctrl+F)")} value={query} onChange={e => setQuery(e.target.value)} />
-        </label>
+          {query && <IconButton icon={X} label={t("검색 지우기")} onClick={() => { setQuery(""); search.current?.focus(); }} />}
+        </div>
       </section>
       <div className="body">
         <article>
@@ -874,7 +924,7 @@ function App({ initialMode }) {
               ? (archive && !listing.member ? "exit" : "up")
               : null}
             grid={grid} thumbnails={thumbnails} source={listing.path} showPaths={deep} onContext={showContext}
-            viewport={fileViewport}
+            viewport={fileViewport} restoredView={restoredView}
             onUp={report(up)}
             {...{
               rows,
@@ -886,7 +936,7 @@ function App({ initialMode }) {
               addToZip: !archive && !busy && !loading ? (path, paths) => live.current.add(path, paths) : null,
               sort,
               archive,
-              loading: loading || (deep && !deepRows),
+              loading: loading || (deep && !expandedRows),
             }}
             locationKey={
               listing.path +
@@ -915,7 +965,7 @@ function App({ initialMode }) {
             }
           />
           {preview && <Preview key={JSON.stringify([listing.path,preview.ordinal])} source={listing.path} row={preview}
-            onClose={() => {setSelection(new Set()); document.querySelector('[role="listbox"]')?.focus();}}
+            onClose={closePreview}
             onExtract={report(() => extract([preview.target]))}
             onUnlock={(submit, invalid) => setDialog({ type: "unlock", source: preview.name, submit, invalid })}
             onOpen={report(() => openMember(preview))} />}
@@ -970,7 +1020,8 @@ function App({ initialMode }) {
         </Modal>
       )}
       {dialog?.type === "extract-options" && <Modal title={t("압축 풀기")} onClose={()=>setDialog(null)}>
-        <p dir="auto">{dialog.dir}</p>
+        <p>{dialog.items.length ? `${t("선택 풀기")} · ${items(dialog.items.length)}` : t("전체 풀기")}</p>
+        <p className="extract-directory" dir="auto">{dialog.dir}</p>
         <label className="archive-setting">{t("풀 위치")}<select value={dialog.place} onChange={e=>setDialog({...dialog,place:e.target.value})}>
           <option value="named">{t("압축 이름으로 새 폴더 만들기")}</option><option value="chosen">{t("선택한 폴더에 바로 풀기")}</option>
         </select></label>
@@ -1047,7 +1098,10 @@ function App({ initialMode }) {
           <ul className="draft">
             {draft.map((p) => (
               <li key={p}>
-                <span title={p}>{basename(p)}</span>
+                <span className="draft-name" title={p}>
+                  {basename(p)}
+                  {draftNameCounts.get(basename(p).normalize("NFC").toLowerCase()) > 1 && <small dir="auto">{p}</small>}
+                </span>
                 <IconButton
                   icon={Trash2}
                   variant="ghost"

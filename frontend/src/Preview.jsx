@@ -1,7 +1,7 @@
 import { t } from "./language.js";
 import React, { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { ExternalLink, PanelBottom, X } from "lucide-react";
+import { ArchiveRestore, ExternalLink, PanelRight, X } from "lucide-react";
 import { Button } from "./ui.jsx";
 
 const PdfPage = lazy(() => import("./PdfPage.jsx"));
@@ -85,7 +85,7 @@ export default function Preview({ source, row, onOpen, onExtract, onClose, onUnl
   return (
     <aside className="preview" aria-label={t("파일 미리보기")}>
       <div className="preview-head">
-        <PanelBottom size={14} /><span className="dock-label">{t("미리보기")}</span><strong title={row.name}>{row.name}</strong>
+        <PanelRight size={14} /><span className="dock-label">{t("미리보기")}</span><strong title={row.name}>{row.name}</strong>
         {row.external ? (
           <Button
             size="icon"
@@ -97,7 +97,9 @@ export default function Preview({ source, row, onOpen, onExtract, onClose, onUnl
             <ExternalLink />
           </Button>
         ) : (
-          <Button onClick={onExtract}>{t("이 파일만 압축 풀기")}</Button>
+          <Button className="preview-extract" onClick={onExtract} aria-label={t("이 파일만 압축 풀기")} title={t("이 파일만 압축 풀기")}>
+            <ArchiveRestore aria-hidden="true" /><span>{t("이 파일만 압축 풀기")}</span>
+          </Button>
         )}
         <Button
           size="icon"

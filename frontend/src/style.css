@@ -94,8 +94,8 @@ svg {
 .menubar button:is(:hover,[data-state=open]) { background: var(--hover); }
 .commandbar { gap: 4px; padding: 0 12px; background: var(--chrome); }
 .commandbar .button.normal { height: 30px; padding: 0 10px; gap: 6px; font-weight: 500; background: var(--paper); border-color: var(--edge); box-shadow: var(--shadow); }
-.commandbar .button:nth-child(3) { position: relative; margin-left: 9px; }
-.commandbar .button:nth-child(3)::before { content: ""; position: absolute; left: -7px; top: 6px; height: 18px; width: 1px; background: var(--line); }
+.commandbar .new-archive { position: relative; margin-left: 9px; }
+.commandbar .new-archive::before { content: ""; position: absolute; left: -7px; top: 6px; height: 18px; width: 1px; background: var(--line); }
 
 .button {
   border: 1px solid transparent;
@@ -146,6 +146,9 @@ article { flex: 1; }
 .field.path { position: relative; flex: 1; margin-left: 8px; gap: 5px; }
 .field.path svg { fill: #f3c667; stroke: #aa7d36; }
 .field.search { width: clamp(110px,18vw,220px); margin-left: auto; }
+.search .button.icon { flex: none; width: 21px; height: 21px; }
+.extract-directory { overflow-wrap: anywhere; }
+.draft-name small { display: block; color: var(--muted); overflow-wrap: anywhere; white-space: normal; }
 .pathbar .button.icon { width: 28px; height: 26px; border: 0; border-radius: 4px; }
 .pathbar .button.icon svg { width: 16px; height: 16px; }
 :is(.commandbar, .pathbar) .button:enabled:hover { background: var(--hover); }
@@ -159,15 +162,16 @@ article { flex: 1; }
   flex-direction: column;
   --columns: minmax(0, 1fr) 135px 90px 155px;
 }
-.file-workspace { display:flex; flex-direction:column; flex:1; min-width:0; min-height:0; }
-.file-workspace .files { min-width:0; }
+.file-workspace { display:flex; flex:1; min-width:0; min-height:0; }
+.file-workspace .files { min-width:0; container: file-list / inline-size; }
 .files.inside { --columns:minmax(0,1fr) 135px 90px 90px 155px; }
-.preview { display:flex; flex-direction:column; min-height:0; flex: 0 0 clamp(98px,34%,280px); border-top:1px solid var(--line); }
+.preview { display:flex; flex-direction:column; min-width:0; min-height:0; flex:0 0 40%; border-left:1px solid var(--line); container: preview / inline-size; }
 .preview-head, .pdf-pages { display:flex; align-items:center; gap:7px; }
 .preview-head { background: var(--chrome); padding:0 12px; height:34px; flex:none; border-bottom:1px solid var(--line); }
 .dock-label { font-weight:600; border-right:1px solid var(--line); padding-right:8px; }
 .preview-head strong { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:13px; font-weight:400; }
 .preview-head .button.icon, .pdf-pages .button.icon { width:25px; height:25px; }
+.preview-extract svg { display:none; }
 .preview-note, .preview small { color:var(--muted); padding:5px 14px; }
 .preview-image { flex:1; min-height:0; object-fit:contain; width:100%; }
 .preview pre, .pdf-page { min-height:0; margin:0; overflow:auto; }
@@ -448,14 +452,30 @@ footer progress { flex:1; min-width:44px; width:0; height:7px; accent-color:var(
 }
 footer .percentage { font-variant-numeric:tabular-nums; min-width:4ch; text-align:right; }
 footer .button.normal { min-height:21px; height:21px; }
-@media (max-width:800px) {
-  .files, .files.inside { --columns:minmax(0,1fr) 90px 65px 133px; }
+@container file-list (max-width:800px) {
+  .columns, .file-row { --columns:minmax(0,1fr) 90px 65px 133px; }
   .inside .col-packed { display:none; }
   .columns button,.file-row > span { padding-inline:7px; }
 }
-@media (max-width:580px) {
-  .files,.files.inside { --columns:minmax(0,1fr) 65px 125px; }
+@container file-list (max-width:580px) {
+  .columns, .file-row { --columns:minmax(0,1fr) 65px 125px; }
   .columns .col-kind, .file-row .col-kind { display:none; }
+}
+@container file-list (max-width:425px) {
+  .columns, .file-row { --columns:minmax(0,1fr) 65px; }
+  .columns .col-modified, .file-row .col-modified { display:none; }
+}
+@container preview (max-width:360px) {
+  .preview-head { padding-inline:6px; gap:4px; }
+  .dock-label, .preview-head > svg { display:none; }
+  .preview-head .preview-extract { width:25px; height:25px; padding:0; }
+  .preview-extract svg { display:block; }
+  .preview-extract span { display:none; }
+}
+@media (max-width:580px) {
+  .window { grid-template-rows: 34px 28px minmax(44px,auto) minmax(0,1fr) 28px; }
+  .commandbar { flex-wrap: wrap; align-content: center; padding-block: 4px; }
+  .commandbar .button.normal { padding-inline: 6px; gap: 4px; }
   footer:has(progress) { gap:7px; }
 }
 

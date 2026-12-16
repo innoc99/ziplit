@@ -1,10 +1,10 @@
 import { t, locale } from "./language.js";
 import { Thumbnail } from "./Thumbnail.jsx";
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Folder, File, FileText, Image, Sheet, ChevronUp, ChevronDown, FolderUp, LogOut } from "lucide-react";
 
 export const basename = (p) => p.split(/[\\/]/).filter(Boolean).at(-1) || p;
-export const rowId = (r) => r.ordinal ?? r.target;
+export const rowId = (r) => r.ordinal == null ? r.target : JSON.stringify([r.ordinal, r.target]);
 export function bytes(n) {
   if (n == null) return "—";
   let unit = 0;
@@ -65,12 +65,13 @@ export default function FileList({
   emptyIcon: EmptyIcon,
   locationKey,
   viewport,
+  restoredView,
 }) {
   const rows = useMemo(() => parentAction
     ? [{ target: null, name: parentAction === "exit" ? t("압축 파일 밖으로") : t("상위 폴더"), navigation: parentAction }, ...files]
     : files, [files, parentAction]);
   const gesture = useRef(null), suppressClick = useRef(false);
-  const anchor = useRef();
+  const anchor = useRef(), appliedView = useRef(null);
   const [cursor, setCursor] = useState();
   const listId = React.useId();
   const [top, setTop] = useState(0),
@@ -82,12 +83,19 @@ export default function FileList({
     obs.observe(viewport.current);
     return () => obs.disconnect();
   }, []);
-  useEffect(() => {
+  useLayoutEffect(() => {
+    if (loading) return;
     const restored = rows.findIndex((row) => row.target !== null && selected.has(rowId(row)));
-    viewport.current.scrollTop = restored >= 0 ? Math.max(0, Math.floor(restored / across) * rowHeight - viewport.current.clientHeight / 2) : 0;
+    const previousView = appliedView.current === restoredView ? null : restoredView;
+    appliedView.current = restoredView;
+    const list = viewport.current;
+    list.scrollTop = previousView?.scrollTop ??
+      (restored >= 0 ? Math.max(0, Math.floor(restored / across) * rowHeight - list.clientHeight / 2) : 0);
+    setTop(list.scrollTop);
+    if (previousView?.focus) list.focus({ preventScroll: true });
     anchor.current = restored >= 0 ? rowId(rows[restored]) : undefined;
     setCursor(anchor.current);
-  }, [locationKey, grid]);
+  }, [locationKey, grid, loading, restoredView]);
   const first = Math.min(rows.length, Math.max(0, Math.floor(top / rowHeight) - 2) * across);
   const end = Math.min(rows.length, (Math.ceil((top + height) / rowHeight) + 2) * across);
   const cursorIndex = useMemo(() => cursor === undefined ? -1 : rows.findIndex((row) => rowId(row) === cursor), [cursor, rows]);
@@ -143,6 +151,7 @@ export default function FileList({
               : null;
     if (next == null || !rows[next]) return;
     e.preventDefault();
+    if (next === cursorIndex && selected.has(rowId(rows[next])) && !e.shiftKey && !e.ctrlKey && !e.metaKey) return;
     choose(next, e);
     const y = Math.floor(next / across) * rowHeight,
       el = viewport.current;

@@ -32,12 +32,13 @@ export function PropertyDialog({ info, close }) {
 }
 
 export function RowMenu({ menu, actions, close }) {
-  const ref = useRef(null);
+  const ref = useRef(null), previousFocus = useRef(null);
   useEffect(() => {
     const el = ref.current;
     el.style.left = Math.max(0, Math.min(menu.x, innerWidth - el.offsetWidth)) + "px";
     el.style.top = Math.max(0, Math.min(menu.y, innerHeight - el.offsetHeight)) + "px";
     const before = document.activeElement;
+    previousFocus.current = before;
     el.querySelector("button:enabled")?.focus();
     const outside = e => { if (!el.contains(e.target)) close(); };
     window.addEventListener("pointerdown", outside, true);
@@ -45,7 +46,13 @@ export function RowMenu({ menu, actions, close }) {
   }, [menu]);
   return <div role="menu" ref={ref} className="row-menu menu" onKeyDown={e => {
     const choices = [...ref.current.querySelectorAll("button:enabled")];
-    if (e.key === "Escape" || e.key === "Tab") { close(); return; }
+    if (e.key === "Escape") {
+      e.preventDefault();
+      previousFocus.current?.focus();
+      close();
+      return;
+    }
+    if (e.key === "Tab") { close(); return; }
     if (["ArrowDown","ArrowUp"].includes(e.key) && choices.length) {
       e.preventDefault(); choices[(choices.indexOf(document.activeElement)+(e.key === "ArrowUp" ? -1 : 1)+choices.length)%choices.length].focus();
     }
