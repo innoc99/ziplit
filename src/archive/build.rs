@@ -314,6 +314,7 @@ pub fn build_archives(
     }
     notify(count, bytes, 100);
     Ok(Summary {
+        skipped: 0,
         path: if opts.separate {
             parent.to_owned()
         } else {
@@ -345,8 +346,10 @@ pub fn convert(
         Performance::default(),
         password,
         true, // 형식 변환에서는 원본의 메타데이터도 보존해요.
+        None,
         |n, b, p| notify(n, b, p / 2),
     )?;
+    ensure!(unpacked.skipped == 0, "링크나 특수 파일은 풀 수 없어요.");
     let children = fs::read_dir(unpacked.path)?
         .map(|e| e.map(|f| f.path()))
         .collect::<io::Result<Vec<_>>>()?;

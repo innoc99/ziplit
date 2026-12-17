@@ -321,6 +321,7 @@ fn apply_startup(owner: HWND, mut args: Vec<OsString>) {
                     archives.push(path);
                 }
                 let archive_count = archives.len();
+                let mut skipped = 0;
                 for (i, path) in archives.into_iter().enumerate() {
                     let result = password::extract(
                         &path,
@@ -341,13 +342,19 @@ fn apply_startup(owner: HWND, mut args: Vec<OsString>) {
                             path.display()
                         )
                     })?;
+                    skipped += result.skipped;
                     total += result.count;
                     bytes += result.bytes;
                     output = Some(result.path);
                 }
                 Ok(format!(
-                    "{} · {total} · {}",
+                    "{} · {total}{} · {}",
                     crate::messages::t("풀기 완료"),
+                    if skipped > 0 {
+                        format!(" · {} {skipped}", crate::messages::t("건너뛴 항목"))
+                    } else {
+                        String::new()
+                    },
                     output.context("압축 파일을 선택해 주세요.")?.display()
                 ))
             },

@@ -45,6 +45,7 @@ fn names_and_mac_metadata_roundtrip() -> Result<()> {
             Default::default(),
             None,
             include,
+            None,
             |_, _, _| {},
         )?;
         assert_eq!(result.path.file_name().unwrap(), "한");
@@ -83,6 +84,7 @@ fn names_and_mac_metadata_roundtrip() -> Result<()> {
             Default::default(),
             None,
             true,
+            None,
             |_, _, _| {},
         )?;
         assert_eq!(fs::read(output.path().join("__MACOSX/._한"))?, b"meta");

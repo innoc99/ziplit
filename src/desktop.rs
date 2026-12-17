@@ -366,6 +366,7 @@ async fn perform_job(
                     skipped = omitted;
                     result
                 };
+                skipped += result.skipped;
                 #[cfg(windows)]
                 {
                     let eligible = candidate.filter(|r| skipped == 0 && r.unchanged());

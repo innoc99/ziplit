@@ -20,6 +20,7 @@ pub fn verify_archive(
     )?;
     notify(count, bytes, 100);
     Ok(Summary {
+        skipped: 0,
         path: source.to_owned(),
         count,
         bytes,

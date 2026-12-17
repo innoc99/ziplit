@@ -364,6 +364,7 @@ pub fn edit_zip(
         temp.persist(path)?;
     }
     Ok(Summary {
+        skipped: 0,
         path: path.to_owned(),
         ..verified
     })

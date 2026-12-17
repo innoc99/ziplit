@@ -29,16 +29,20 @@ pub fn extract_into(
         .map(fs::canonicalize)
         .collect::<io::Result<Vec<_>>>()?;
     let temp = tempfile::tempdir_in(&root)?;
-    let mut report = extract_configured(
+    let mut links = links::Plan::default();
+    let mut report = extract_members(
         source,
         items,
         Destination::Named(temp.path()),
         cancel,
         policy,
         password,
+        mac_metadata::included(),
+        Some(&mut links),
         |n, b, p| notify(n, b, p.min(99)),
     )?;
     let mut skipped = 0;
+    let mut changed = HashSet::new();
     for entry in fs::read_dir(&report.path)? {
         let entry = entry?;
         merge(
@@ -49,8 +53,12 @@ pub fn extract_into(
             &originals,
             !set.tracks_all_sources(),
             &mut skipped,
+            &mut changed,
         )?;
     }
+    let (made, omitted) = links.restore(&root, cancel, &changed)?;
+    report.count += made;
+    skipped += omitted;
     report.path = root;
     notify(report.count, report.bytes, 100);
     Ok((report, skipped))
@@ -64,6 +72,7 @@ fn merge(
     originals: &[PathBuf],
     korean: bool,
     skipped: &mut usize,
+    changed: &mut HashSet<PathBuf>,
 ) -> Result<()> {
     let directory = source.is_dir();
     let mut target = wanted.to_owned();
@@ -82,6 +91,9 @@ fn merge(
             break;
         }
         if let Some(meta) = existing {
+            if !matches!(conflict, Conflict::Overwrite) {
+                changed.insert(wanted.to_owned());
+            }
             match conflict {
                 Conflict::Skip => {
                     *skipped += 1;
@@ -143,6 +155,7 @@ fn merge(
             originals,
             korean,
             skipped,
+            changed,
         )?;
     }
     Ok(())

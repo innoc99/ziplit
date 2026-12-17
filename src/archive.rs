@@ -26,6 +26,7 @@ pub use balance::Performance;
 mod build;
 pub mod edit;
 mod fast_zip;
+mod links;
 #[cfg(test)]
 mod locked_tests;
 mod merge;
@@ -53,6 +54,7 @@ pub enum Method {
 
 #[derive(Debug)]
 pub struct Summary {
+    pub skipped: usize,
     pub path: PathBuf,
     pub count: usize,
     pub bytes: u64,
@@ -724,6 +726,7 @@ pub fn extract_configured(
         policy,
         password,
         mac_metadata::included(),
+        None,
         notify,
     )
 }
@@ -736,6 +739,7 @@ fn extract_members(
     policy: Performance,
     password: Option<&str>,
     include_mac: bool,
+    deferred: Option<&mut links::Plan>,
     mut notify: impl FnMut(usize, u64, u8),
 ) -> Result<Summary> {
     notify(0, 0, 0);
@@ -759,7 +763,10 @@ fn extract_members(
         {
             continue;
         }
-        ensure!(member.regular, "링크나 특수 파일은 풀 수 없어요. {visible}");
+        ensure!(
+            member.regular || (matches!(archive, OpenArchive::Zip(_)) && !member.directory),
+            "링크나 특수 파일은 풀 수 없어요. {visible}"
+        );
         ensure!(
             !member.encrypted
                 || ((set.plain_zip() || set.supports_password())
@@ -890,6 +897,7 @@ fn extract_members(
         check_cancel(cancel)?;
         notify(count, bytes, 100);
         return Ok(Summary {
+            skipped: 0,
             path: root,
             count,
             bytes,
@@ -898,6 +906,22 @@ fn extract_members(
     let mut buf = vec![0; BUFFER];
     let mut count = 0;
     let mut bytes = 0;
+    let mut links = links::Plan::default();
+    if planned.iter().any(|(_, _, m)| !m.regular) {
+        for (index, path, m) in &planned {
+            check_cancel(cancel)?;
+            if m.regular {
+                links.record(path, m.directory);
+            } else {
+                let mut data = Vec::new();
+                if (1..=4096).contains(&m.size) {
+                    archive.copy_member(*index, m.size, &mut data, &mut buf, cancel, |_| {})?;
+                }
+                links.add(path.clone(), data);
+            }
+        }
+        planned.retain(|(_, _, m)| m.regular);
+    }
     let batch_small = !encrypted
         && matches!(archive, OpenArchive::Zip(_))
         && planned
@@ -995,15 +1019,28 @@ fn extract_members(
         })();
         result.with_context(|| format!("{} 풀기 실패 · 완료한 파일 {count}개", name.display()))?;
     }
+    let skipped = if let Some(plan) = deferred {
+        *plan = links;
+        0
+    } else {
+        let (made, skipped) = links.restore(&root, cancel, &HashSet::new())?;
+        count += made;
+        skipped
+    };
     drop(progress);
     check_cancel(cancel)?;
     let root = if let Some(dir) = staging {
         // 인증이 끝난 뒤에만 원본 옆으로 옮겨요. 단일 파일은 기존 파일을 덮지 않아요.
-        if matches!(destination, Destination::Smart) && !use_folder && single_directory.is_none() {
+        if matches!(destination, Destination::Smart)
+            && !use_folder
+            && single_directory.is_none()
+            && skipped == 0
+        {
             let name = single.context("파일 이름이 비어 있어요.")?;
             TempPath::try_from_path(dir.path().join(name))?.persist_noclobber(base.join(name))?;
             notify(count, bytes, 100);
             return Ok(Summary {
+                skipped: 0,
                 path: base,
                 count,
                 bytes,
@@ -1047,6 +1084,7 @@ fn extract_members(
     };
     notify(count, bytes, 100);
     Ok(Summary {
+        skipped,
         path: root,
         count,
         bytes,
@@ -1366,7 +1404,12 @@ fn create_zip(
         }
     }
     notify(count, bytes, 100);
-    Ok(Summary { path, count, bytes })
+    Ok(Summary {
+        skipped: 0,
+        path,
+        count,
+        bytes,
+    })
 }
 
 fn gather_inputs(sources: &[PathBuf], cancel: &AtomicBool) -> Result<Vec<Input>> {
