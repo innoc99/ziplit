@@ -1,6 +1,9 @@
 use super::*;
 use anyhow::{Result, ensure};
-use std::{fs::File, os::windows::io::AsRawHandle, sync::atomic::AtomicU64};
+use std::sync::atomic::AtomicU64;
+#[cfg(windows)]
+use std::{fs::File, os::windows::io::AsRawHandle};
+#[cfg(windows)]
 use windows::{
     Win32::{
         System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance},
@@ -11,13 +14,16 @@ use windows::{
     },
     core::HSTRING,
 };
+#[cfg(windows)]
 use windows_sys::Win32::Storage::FileSystem::{
     BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,
 };
 
 static NEXT: AtomicU64 = AtomicU64::new(1);
+#[cfg(windows)]
 #[derive(PartialEq)]
 struct Stamp(u32, u64, u64, u64);
+#[cfg(windows)]
 fn stamp(path: &Path) -> Result<Stamp> {
     let f = File::open(path)?;
     let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
@@ -34,6 +40,16 @@ fn stamp(path: &Path) -> Result<Stamp> {
             info.ftLastWriteTime.dwLowDateTime,
         ),
     ))
+}
+#[cfg(target_os = "macos")]
+#[derive(PartialEq)]
+struct Stamp(u64, u64, u64, i64, i64);
+#[cfg(target_os = "macos")]
+fn stamp(path: &Path) -> Result<Stamp> {
+    use std::os::unix::fs::MetadataExt;
+    let m = std::fs::symlink_metadata(path)?;
+    ensure!(m.is_file(), "일반 파일만 선택해 주세요.");
+    Ok(Stamp(m.dev(), m.ino(), m.len(), m.mtime(), m.mtime_nsec()))
 }
 pub(super) struct Receipt {
     pub id: String,
@@ -66,6 +82,15 @@ pub(super) fn recycle_original(state: State<'_, Desktop>, id: String) -> Result<
             .as_ref()
             .filter(|r| r.id == id && r.unchanged())
             .ok_or_else(|| anyhow::anyhow!("원본이 바뀌어 휴지통으로 옮길 수 없어요."))?;
+        #[cfg(target_os = "macos")]
+        for (path, original) in &receipt.files {
+            ensure!(
+                &stamp(path)? == original,
+                "원본이 바뀌어 휴지통으로 옮길 수 없어요."
+            );
+            crate::macos::trash(path)?;
+        }
+        #[cfg(windows)]
         unsafe {
             let op: IFileOperation = CoCreateInstance(&FileOperation, None, CLSCTX_INPROC_SERVER)?;
             op.SetOperationFlags(FOFX_RECYCLEONDELETE)?;
@@ -81,7 +106,10 @@ pub(super) fn recycle_original(state: State<'_, Desktop>, id: String) -> Result<
             );
         }
         for (path, _) in &receipt.files {
-            ensure!(!path.try_exists()?, "일부 원본이 휴지통으로 이동하지 않았어요.");
+            ensure!(
+                !path.try_exists()?,
+                "일부 원본이 휴지통으로 이동하지 않았어요."
+            );
         }
         slot.take();
         Ok(())

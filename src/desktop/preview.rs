@@ -1,7 +1,8 @@
 use super::*;
 use anyhow::{Context, Result, ensure};
+use std::fs;
 #[cfg(windows)]
-use std::{fs, os::windows::ffi::OsStrExt};
+use std::os::windows::ffi::OsStrExt;
 use tauri::ipc::Response;
 
 pub(super) fn current_index(state: &Desktop, source: &Path) -> Result<Arc<Index>> {
@@ -58,7 +59,6 @@ pub(super) fn cancel_preview(state: State<'_, Desktop>, request: u32) {
 }
 
 // 외부 앱이 ZipLit 종료 뒤에도 읽을 수 있게 별도 복사본을 둔다.
-#[cfg(windows)]
 fn prune_copies(root: &Path) {
     let Ok(entries) = fs::read_dir(root) else {
         return;
@@ -72,7 +72,6 @@ fn prune_copies(root: &Path) {
     }
 }
 
-#[cfg(windows)]
 pub(super) fn clear_protected(state: &Desktop) {
     for path in state.protected_copies.lock().unwrap().drain(..) {
         prune_copy(&path, false);
@@ -80,14 +79,18 @@ pub(super) fn clear_protected(state: &Desktop) {
 }
 
 // 잠긴 복사본은 표식을 유지해 다음 정리 때 다시 시도해요.
-#[cfg(windows)]
 fn prune_copy(path: &Path, expired_only: bool) {
     let Ok(meta) = fs::symlink_metadata(&path) else {
         return;
     };
+    #[cfg(windows)]
     use std::os::windows::fs::MetadataExt;
+    #[cfg(windows)]
+    let special = |m: &fs::Metadata| m.file_attributes() & 0x400 != 0;
+    #[cfg(target_os = "macos")]
+    let special = |m: &fs::Metadata| m.file_type().is_symlink();
     if !meta.is_dir()
-        || meta.file_attributes() & 0x400 != 0
+        || special(&meta)
         || expired_only
             && !meta
                 .modified()
@@ -109,7 +112,7 @@ fn prune_copy(path: &Path, expired_only: bool) {
     let copy = path.join(name);
     if let Ok(meta) = fs::symlink_metadata(&copy) {
         if !meta.is_file()
-            || meta.file_attributes() & 0x400 != 0
+            || special(&meta)
             || expired_only
                 && !meta
                     .modified()
@@ -127,7 +130,6 @@ fn prune_copy(path: &Path, expired_only: bool) {
     let _ = fs::remove_dir(path);
 }
 
-#[cfg(windows)]
 #[derive(Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub(super) enum OpenResult {
@@ -196,7 +198,6 @@ fn launch_document(path: &Path, wide: &[u16]) -> Result<OpenResult> {
     Ok(OpenResult::Opened)
 }
 
-#[cfg(windows)]
 #[tauri::command]
 pub(super) async fn open_entry(
     app: AppHandle,
@@ -221,18 +222,6 @@ pub(super) async fn open_entry(
             dir.path().join(".ziplit-copy"),
             path.file_name().unwrap().to_string_lossy().as_bytes(),
         )?;
-        let mut zone = path.as_os_str().to_owned();
-        zone.push(":Zone.Identifier");
-        fs::write(&zone, b"[ZoneTransfer]\r\nZoneId=3\r\n")?;
-        let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
-        use windows_sys::Win32::System::Com::{
-            COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize,
-        };
-        let com = unsafe { CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED as u32) };
-        ensure!(
-            com >= 0 || com == windows_sys::Win32::Foundation::RPC_E_CHANGED_MODE,
-            "Windows 연결 프로그램을 준비할 수 없어요. ({com:#x})"
-        );
         let tracking = if index.editable() {
             Some(entries::OpenCopy {
                 source,
@@ -244,11 +233,33 @@ pub(super) async fn open_entry(
         } else {
             None
         };
-        let launched = launch_document(&path, &wide);
-        if com >= 0 {
-            unsafe { CoUninitialize() };
-        }
-        let result = launched?;
+        #[cfg(windows)]
+        let result = {
+            let mut zone = path.as_os_str().to_owned();
+            zone.push(":Zone.Identifier");
+            fs::write(&zone, b"[ZoneTransfer]\r\nZoneId=3\r\n")?;
+            let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+            use windows_sys::Win32::System::Com::{
+                COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize,
+            };
+            let com = unsafe { CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED as u32) };
+            ensure!(
+                com >= 0 || com == windows_sys::Win32::Foundation::RPC_E_CHANGED_MODE,
+                "Windows 연결 프로그램을 준비할 수 없어요. ({com:#x})"
+            );
+            let launched = launch_document(&path, &wide);
+            if com >= 0 {
+                unsafe { CoUninitialize() };
+            }
+            launched?
+        };
+
+        #[cfg(target_os = "macos")]
+        let result = if crate::macos::open_document(&path)? {
+            OpenResult::Opened
+        } else {
+            OpenResult::ExtractOnly
+        };
         if result == OpenResult::Opened {
             if let Some(copy) = tracking {
                 let token = dir

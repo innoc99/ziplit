@@ -1,3 +1,4 @@
+import { mac, shortcut } from "./zipDrop.js";
 import React, { useRef, useState } from "react";
 import { t, items } from "./language.js";
 import { Button } from "./ui.jsx";
@@ -46,7 +47,7 @@ export default function CreateOptions({ count, onSave }) {
   }
   return <>
     <label className="archive-setting">{t("압축 형식")}<select value={format} onChange={changeFormat}>
-      <option value="zip">ZIP</option><option value="7z">7Z</option><option value="sfx">{t("자동 풀림 파일 (.exe)")}</option>
+      <option value="zip">ZIP</option><option value="7z">7Z</option>{!mac && <option value="sfx">{t("자동 풀림 파일 (.exe)")}</option>}
     </select></label>
     <details className="create-options">
       <summary>{t("고급 옵션")}{protectedArchive && <small>{t("암호 설정됨")}</small>}</summary>
@@ -68,7 +69,7 @@ export default function CreateOptions({ count, onSave }) {
           <Button type="button" onClick={generatePassword}>{t("무작위 암호 생성")}</Button>
           {generated && <Button type="button" onClick={copyPassword}>{t("암호 복사")}</Button>}
         </div>
-        {notice && <p role="status">{t(notice)}</p>}
+        {notice && <p role="status">{shortcut(t(notice))}</p>}
         <label>{t("암호 확인")}<input type="password" autoComplete="new-password"
           value={confirmation} onChange={e => setConfirmation(e.target.value)}
           aria-invalid={Boolean(confirmation && mismatch)} /></label>

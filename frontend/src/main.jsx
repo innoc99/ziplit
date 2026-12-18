@@ -38,7 +38,8 @@ import { Button, Modal } from "./ui.jsx";
 import FileList, { basename, bytes, rowId, fileKind } from "./FileList.jsx";
 import DocumentMenu from "./DocumentMenu.jsx";
 import Preview from "./Preview.jsx";
-import { dropPoint, zipTarget, mac } from "./zipDrop.js";
+import MacMenu from "./MacMenu.jsx";
+import { dropPoint, zipTarget, mac, primary, shortcut } from "./zipDrop.js";
 import "./style.css";
 
 const getPlaces = () => [
@@ -604,7 +605,12 @@ function App({ initialMode }) {
     },
     key: (e) => {
       if (dialog || error || e.defaultPrevented || e.target.closest?.('[role="menu"], [role="menubar"]')) return;
-      if (e.ctrlKey && e.key === "," && !job.current) {
+      if (mac && e.metaKey && e.key.toLowerCase() === "w") {
+        e.preventDefault();
+        report(() => win.close())();
+        return;
+      }
+      if (primary(e) && e.key === "," && !job.current) {
         e.preventDefault();
         setDialog("settings");
         return;
@@ -619,7 +625,7 @@ function App({ initialMode }) {
         report(cancelJob)();
         return;
       }
-      if (e.ctrlKey && e.key.toLowerCase() === "l") {
+      if (primary(e) && e.key.toLowerCase() === "l") {
         e.preventDefault();
         address.current?.focus();
         address.current?.select();
@@ -633,13 +639,13 @@ function App({ initialMode }) {
         report(up)();
         return;
       }
-      if (e.ctrlKey && e.key.toLowerCase() === "f") {
+      if (primary(e) && e.key.toLowerCase() === "f") {
         e.preventDefault();
         search.current?.focus();
-      } else if (e.ctrlKey && e.key.toLowerCase() === "o") {
+      } else if (primary(e) && e.key.toLowerCase() === "o") {
         e.preventDefault();
         report(pickArchive)();
-      } else if (e.altKey && e.key === "ArrowUp") {
+      } else if ((mac ? e.metaKey : e.altKey) && e.key === "ArrowUp") {
         e.preventDefault();
         report(up)();
       } else if (e.key === "F5") {
@@ -656,7 +662,10 @@ function App({ initialMode }) {
         setError(String(e)),
       );
     }
-    invoke("initial_path")
+    const ready = mac ? listen("open-document", ({payload}) => {
+      if (mounted) report(() => navigate({path:payload}))();
+    }).then(stop => mounted ? stops.push(stop) : stop()) : Promise.resolve();
+    ready.then(() => invoke("initial_path"))
       .then(async (startup) => {
         const [path, additions] = Array.isArray(startup) ? startup : [startup, []];
         if (!mounted) return;
@@ -838,8 +847,8 @@ function App({ initialMode }) {
     },
   ];
   return (
-    <main className="window">
-      <header
+    <main className={mac ? "window apple" : "window"}>
+      {!mac && <header
         className="titlebar"
         data-tauri-drag-region
         onDoubleClick={() => win.toggleMaximize()}
@@ -862,8 +871,9 @@ function App({ initialMode }) {
             </button>
           ))}
         </div>
-      </header>
-      <DocumentMenu groups={menus} disabled={Boolean(dialog || error)} />
+      </header>}
+      {mac ? <MacMenu groups={menus} disabled={Boolean(dialog || error)} /> :
+        <DocumentMenu groups={menus} disabled={Boolean(dialog || error)} />}
       <section className="commandbar" aria-label={t("압축 명령")}>
         {[[FolderOpen, t("열기"), openFile], ...(archive ? [[ArchiveRestore, unpackSelected.label, unpackSelected]] : []), [ArchiveRestore, archive ? unpack.label : t("풀기"), unpack], [FilePlus2, t("새 압축"), makeZip]].map(([Icon, label, item]) =>
           <Button key={label} className={item === makeZip ? "new-archive" : undefined} variant="ghost" disabled={item.disabled} onClick={item.run} title={item.label}><Icon aria-hidden="true" /><span>{label}</span></Button>
@@ -875,7 +885,7 @@ function App({ initialMode }) {
             search.current?.focus();
           }
         }}><Search aria-hidden="true" />
-          <input aria-label={t("파일 검색")} ref={search} placeholder={t("찾기 (Ctrl+F)")} value={query} onChange={e => setQuery(e.target.value)} />
+          <input aria-label={t("파일 검색")} ref={search} placeholder={shortcut(t("찾기 (Ctrl+F)"))} value={query} onChange={e => setQuery(e.target.value)} />
           {query && <IconButton icon={X} label={t("검색 지우기")} onClick={() => { setQuery(""); search.current?.focus(); }} />}
         </div>
       </section>
@@ -932,7 +942,7 @@ function App({ initialMode }) {
               select,
               setSelection,
               activate: report(activate),
-              dragOut: archive && !busy && !mac ? dragOut : null,
+              dragOut: archive && !busy ? dragOut : null,
               addToZip: !archive && !busy && !loading ? (path, paths) => live.current.add(path, paths) : null,
               sort,
               archive,
@@ -1070,12 +1080,12 @@ function App({ initialMode }) {
         <Modal title={t("ZipLit 사용 방법")} onClose={() => setDialog(null)}>
           <p>
             {t("압축 파일을 열거나 파일과 폴더를 끌어다 놓아 새 ZIP을 만들어요.")}{" "}
-            {t("목록에서 Ctrl 또는 Shift로 여러 항목을 선택할 수 있어요.")}
+            {shortcut(t("목록에서 Ctrl 또는 Shift로 여러 항목을 선택할 수 있어요."))}
           </p>
           <dl className="shortcuts">
             {[[t("파일 검색"), "Ctrl+F"], [t("압축 열기"), "Ctrl+O"],
               [t("상위 폴더"), "Alt+↑"], [t("설정"), "Ctrl+,"]].map(([name, keys]) => (
-              <div key={keys}><dt>{name}</dt><dd><kbd>{keys}</kbd></dd></div>
+              <div key={keys}><dt>{name}</dt><dd><kbd>{shortcut(keys)}</kbd></dd></div>
             ))}
           </dl>
         </Modal>

@@ -8,7 +8,7 @@ pub(super) fn item(i: &archive::Item) -> Entry {
     Entry {
         ordinal: i.ordinal,
         view: i.ordinal.map(|_| archive::preview_kind(&i.name)),
-        external: cfg!(windows) && i.ordinal.is_some() && archive::external_allowed(&i.name),
+        external: i.ordinal.is_some() && archive::external_allowed(&i.name) && can_open(&i.name),
         name: i.name.clone(),
         target: i.path.clone(),
         directory: i.directory,
@@ -364,5 +364,16 @@ mod tests {
         assert!(apply_copy(&state, &source, &confirmation, None, &cancel, |_, _, _| {}).is_err());
         assert_eq!(fs::read(&source)?, changed);
         Ok(())
+    }
+}
+
+fn can_open(_name: &str) -> bool {
+    #[cfg(windows)]
+    {
+        true
+    }
+    #[cfg(target_os = "macos")]
+    {
+        crate::macos::document_allowed(Path::new(_name))
     }
 }

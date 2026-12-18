@@ -12,11 +12,9 @@ use crate::app::date_label;
 #[cfg(target_os = "macos")]
 use crate::macos::date_label;
 use serde::Serialize;
-#[cfg(windows)]
 mod drag;
 mod entries;
 mod preview;
-#[cfg(windows)]
 mod recycle;
 use tauri::{AppHandle, Emitter, Manager, State};
 use ziplit::{
@@ -37,14 +35,12 @@ fn save_mac_metadata_setting(include: bool) -> Result<(), String> {
 
 #[derive(Default)]
 struct Desktop {
-    #[cfg(windows)]
     completed_extract: Mutex<Option<recycle::Receipt>>,
-    #[cfg(windows)]
     prepared_drag: Mutex<Option<drag::Prepared>>,
-    #[cfg(windows)]
     protected_copies: Mutex<Vec<PathBuf>>,
     copies: Mutex<std::collections::BTreeMap<String, entries::OpenCopy>>,
-    startup: Option<PathBuf>,
+    startup: Mutex<Option<PathBuf>>,
+    ready: AtomicBool,
     additions: Mutex<Vec<PathBuf>>,
     index: Mutex<Option<(PathBuf, Arc<Index>)>>,
     job: Mutex<Option<Arc<AtomicBool>>>,
@@ -83,8 +79,10 @@ fn build_timestamp() -> &'static str {
 
 #[tauri::command]
 fn initial_path(state: State<'_, Desktop>) -> (Option<PathBuf>, Vec<PathBuf>) {
+    let initial = state.startup.lock().unwrap();
+    state.ready.store(true, Ordering::Release);
     (
-        state.startup.clone(),
+        initial.clone(),
         std::mem::take(&mut *state.additions.lock().unwrap()),
     )
 }
@@ -230,7 +228,6 @@ async fn perform_job(
             return Err(crate::messages::t("다른 작업이 진행 중이에요.").into());
         }
         *job = Some(cancel.clone());
-        #[cfg(windows)]
         state.completed_extract.lock().unwrap().take();
     }
     let handle = app.clone();
@@ -272,10 +269,7 @@ async fn perform_job(
             }
         };
         let mut skipped = 0;
-        #[cfg(windows)]
         let mut receipt = None;
-        #[cfg(target_os = "macos")]
-        let receipt = None;
         let summary = match kind.as_str() {
             "edit" => archive::edit::edit_zip(
                 input()?,
@@ -326,7 +320,6 @@ async fn perform_job(
             )?,
             "extract" => {
                 let source = input()?;
-                #[cfg(windows)]
                 let candidate = if items.is_empty() {
                     recycle::Receipt::capture(source).ok()
                 } else {
@@ -367,7 +360,6 @@ async fn perform_job(
                     result
                 };
                 skipped += result.skipped;
-                #[cfg(windows)]
                 {
                     let eligible = candidate.filter(|r| skipped == 0 && r.unchanged());
                     receipt = eligible.as_ref().map(|r| r.id.clone());
@@ -489,7 +481,16 @@ fn set_language(code: String) -> Result<(String, String), String> {
 }
 
 pub fn run(startup: Option<PathBuf>, additions: Vec<PathBuf>) {
-    tauri::Builder::default()
+    let context = tauri::generate_context!();
+    #[cfg(target_os = "macos")]
+    let context = {
+        let mut context = context;
+        for window in &mut context.config_mut().app.windows {
+            window.decorations = true;
+        }
+        context
+    };
+    let app = tauri::Builder::default()
         .setup(|_app| {
             #[cfg(windows)]
             if let Some(window) = _app.get_webview_window("main") {
@@ -498,7 +499,7 @@ pub fn run(startup: Option<PathBuf>, additions: Vec<PathBuf>) {
             Ok(())
         })
         .manage(Desktop {
-            startup,
+            startup: Mutex::new(startup),
             additions: Mutex::new(additions),
             ..Default::default()
         })
@@ -513,13 +514,9 @@ pub fn run(startup: Option<PathBuf>, additions: Vec<PathBuf>) {
             browse,
             drop_opens,
             zip_revision,
-            #[cfg(windows)]
             recycle::recycle_original,
-            #[cfg(windows)]
             drag::prepare_drag,
-            #[cfg(windows)]
             drag::start_drag,
-            #[cfg(windows)]
             drag::discard_drag,
             entries::archive_entries,
             #[cfg(windows)]
@@ -533,12 +530,10 @@ pub fn run(startup: Option<PathBuf>, additions: Vec<PathBuf>) {
             perform_job,
             preview::preview_entry,
             preview::cancel_preview,
-            #[cfg(windows)]
             preview::open_entry,
             cancel_job
         ])
         .on_window_event(|window, event| {
-            #[cfg(windows)]
             if let tauri::WindowEvent::Destroyed = event {
                 preview::clear_protected(&window.state::<Desktop>());
             }
@@ -549,6 +544,51 @@ pub fn run(startup: Option<PathBuf>, additions: Vec<PathBuf>) {
                 }
             }
         })
-        .run(tauri::generate_context!())
+        .build(context)
         .expect(crate::messages::t("ZipLit 창을 열 수 없어요."));
+    app.run(|_app, _event| {
+        #[cfg(target_os = "macos")]
+        if let tauri::RunEvent::ExitRequested { ref api, .. } = _event {
+            if _app.state::<Desktop>().job.lock().unwrap().is_some() {
+                api.prevent_exit();
+                let _ = _app.emit("job-active", ());
+            }
+        }
+        #[cfg(target_os = "macos")]
+        if let tauri::RunEvent::Opened { urls } = _event {
+            let state = _app.state::<Desktop>();
+            for (index, path) in urls
+                .into_iter()
+                .filter_map(|url| url.to_file_path().ok())
+                .filter(|path| path.is_file() && format(path).is_some())
+                .enumerate()
+            {
+                let mut startup = state.startup.lock().unwrap();
+                if index > 0
+                    || (startup.is_some() && !state.ready.load(Ordering::Acquire))
+                    || state.job.lock().unwrap().is_some()
+                {
+                    drop(startup);
+                    if std::env::current_exe()
+                        .and_then(|exe| std::process::Command::new(exe).arg(&path).spawn())
+                        .is_err()
+                    {
+                        use tauri_plugin_dialog::DialogExt;
+                        _app.dialog()
+                            .message(format!(
+                                "{} {}",
+                                crate::messages::t("압축 파일을 열 수 없어요."),
+                                path.display()
+                            ))
+                            .show(|_| {});
+                    }
+                } else if !state.ready.load(Ordering::Acquire) {
+                    *startup = Some(path);
+                } else {
+                    drop(startup);
+                    let _ = _app.emit("open-document", path);
+                }
+            }
+        }
+    });
 }

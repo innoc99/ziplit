@@ -182,6 +182,8 @@ pub fn build_archives(
         opts.volume_mib == 0 || opts.format != BuildFormat::Zip || zip.password.is_none(),
         "암호 분할 압축은 7Z를 선택해 주세요."
     );
+    #[cfg(target_os = "macos")]
+    ensure!(opts.format != BuildFormat::Sfx, "압축 설정을 확인해 주세요.");
     let parent = if opts.separate {
         target
     } else {

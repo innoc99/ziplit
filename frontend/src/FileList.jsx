@@ -1,3 +1,4 @@
+import { mac, primary } from "./zipDrop.js";
 import { t, locale } from "./language.js";
 import { Thumbnail } from "./Thumbnail.jsx";
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -119,7 +120,12 @@ export default function FileList({
     select(id, e.ctrlKey || e.metaKey);
   }
   function keyboard(e) {
-    if (e.ctrlKey && e.key.toLowerCase() === "a") {
+    if (e.key === "ArrowUp" && (mac ? e.metaKey : e.altKey)) {
+      e.preventDefault();
+      onUp();
+      return;
+    }
+    if (primary(e) && e.key.toLowerCase() === "a") {
       e.preventDefault();
       setSelection(new Set(files.map(rowId)));
       return;

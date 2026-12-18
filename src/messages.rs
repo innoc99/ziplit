@@ -87,3 +87,18 @@ mod tests {
         assert_eq!(detail("zh-Hans", "작업을 취소했어요."), "任务已取消。");
     }
 }
+
+pub(crate) fn size_label(bytes: u64) -> String {
+    let units = ["B", "KB", "MB", "GB", "TB"];
+    let mut amount = bytes as f64;
+    let mut index = 0;
+    while amount >= 1024.0 && index + 1 < units.len() {
+        amount /= 1024.0;
+        index += 1;
+    }
+    if index == 0 {
+        format!("{bytes} B")
+    } else {
+        format!("{amount:.1} {}", units[index])
+    }
+}

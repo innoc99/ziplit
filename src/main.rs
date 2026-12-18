@@ -6,6 +6,8 @@ mod app;
 use ziplit::language;
 #[cfg(any(windows, target_os = "macos"))]
 mod desktop;
+#[cfg(any(target_os = "macos", all(test, windows)))]
+mod finder;
 #[cfg(any(windows, target_os = "macos"))]
 mod messages;
 #[cfg(windows)]
@@ -41,7 +43,11 @@ fn add_request(
 fn main() {
     #[cfg(any(windows, target_os = "macos"))]
     let args: Vec<_> = std::env::args_os().skip(1).collect();
-    #[cfg(any(windows, target_os = "macos"))]
+    #[cfg(target_os = "macos")]
+    if let Some(job) = finder::request(&args) {
+        return finder::run(job);
+    }
+    #[cfg(windows)]
     if let Some((path, sources)) = add_request(&args) {
         return desktop::run(Some(path), sources);
     }

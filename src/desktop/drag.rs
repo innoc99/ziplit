@@ -1,7 +1,9 @@
 use super::*;
 use anyhow::{Context, Result, ensure};
+#[cfg(windows)]
 use std::os::windows::ffi::OsStrExt;
 use tempfile::TempDir;
+#[cfg(windows)]
 use windows::{
     Win32::{
         System::{Com::IDataObject, Ole::DROPEFFECT_COPY},
@@ -101,13 +103,16 @@ pub(super) fn discard_drag(state: State<'_, Desktop>, id: String) {
     }
 }
 
+#[cfg(windows)]
 struct Pidl(*mut ITEMIDLIST);
+#[cfg(windows)]
 impl Drop for Pidl {
     fn drop(&mut self) {
         unsafe { ILFree(Some(self.0)) };
     }
 }
 
+#[cfg(windows)]
 fn shell_data(paths: &[PathBuf]) -> Result<IDataObject> {
     let mut ids = Vec::new();
     for path in paths {
@@ -137,6 +142,7 @@ fn shell_data(paths: &[PathBuf]) -> Result<IDataObject> {
 }
 
 // 동기 Tauri 명령은 OLE가 초기화된 창 스레드에서 드래그 루프를 실행해요.
+#[cfg(windows)]
 #[tauri::command]
 pub(super) fn start_drag(
     window: tauri::WebviewWindow,
@@ -165,7 +171,25 @@ pub(super) fn start_drag(
     run().map_err(crate::messages::error)
 }
 
-#[cfg(test)]
+#[cfg(target_os = "macos")]
+#[tauri::command]
+pub(super) fn start_drag(state: State<'_, Desktop>, id: String) -> Result<&'static str, String> {
+    let mut slot = state.prepared_drag.lock().unwrap();
+    let prepared = slot
+        .take()
+        .filter(|p| p.id == id)
+        .ok_or_else(|| crate::messages::t("꺼낼 파일을 찾을 수 없어요.").to_owned())?;
+    let paths = prepared.paths.clone();
+    match crate::macos::begin_drag(&paths, prepared).map_err(crate::messages::error)? {
+        Some(p) => {
+            *slot = Some(p);
+            Ok("ready")
+        }
+        None => Ok("started"),
+    }
+}
+
+#[cfg(all(test, windows))]
 mod tests {
     use super::*;
     use std::fs;

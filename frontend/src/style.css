@@ -521,3 +521,7 @@ textarea.entry-edit { min-height:7rem; resize:vertical; }
 .files.icon-view .file-name { display:flex; flex:1; flex-direction:column; justify-content:center; align-items:center; gap:4px; padding:2px; min-width:0; text-align:center; }
 .files.icon-view .file-name > svg,.files.icon-view .entry-thumbnail { width:35px; height:35px; flex:none; }
 .files.icon-view .file-name > span:last-child { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; white-space:normal; overflow-wrap:anywhere; line-height:16px; }
+
+.window.apple { grid-template-rows: minmax(44px,auto) minmax(0,1fr) 28px; }
+.window.apple:has(footer progress) { grid-template-rows: minmax(44px,auto) minmax(0,1fr) 40px; }
+.window.apple:has(.menubar) { grid-template-rows: 28px minmax(44px,auto) minmax(0,1fr) auto; }

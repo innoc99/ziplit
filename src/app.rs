@@ -1025,20 +1025,7 @@ pub(crate) fn date_label(modified: Modified) -> Option<String> {
     ))
 }
 
-fn size_label(bytes: u64) -> String {
-    let units = ["B", "KB", "MB", "GB", "TB"];
-    let mut amount = bytes as f64;
-    let mut index = 0;
-    while amount >= 1024.0 && index + 1 < units.len() {
-        amount /= 1024.0;
-        index += 1;
-    }
-    if index == 0 {
-        format!("{bytes} B")
-    } else {
-        format!("{amount:.1} {}", units[index])
-    }
-}
+use crate::messages::size_label;
 
 fn update_selection(owner: HWND) {
     if !busy() {

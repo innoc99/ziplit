@@ -1,6 +1,7 @@
 """macOS용 앱과 Finder 빠른 동작을 target/macos에 만든다."""
 import json
 import plistlib
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -33,7 +34,14 @@ exec /usr/bin/open -n -b net.agentlit.ziplit --args --add-to-zip -- "$target" "$
 '''
 
 
-def workflow():
+ACTIONS = {
+    "ZIP에 추가": COMMAND,
+    "ZIP 압축": 'exec /usr/bin/open -n -b net.agentlit.ziplit --args --create-zip -- "$@"',
+    "압축 풀기": 'exec /usr/bin/open -n -b net.agentlit.ziplit --args --extract-smart -- "$@"',
+}
+
+
+def workflow(command=COMMAND):
     action = {
         "AMAccepts": {"Container": "List", "Optional": True, "Types": ["com.apple.cocoa.string"]},
         "AMProvides": {"Container": "List", "Types": ["com.apple.cocoa.string"]},
@@ -42,7 +50,7 @@ def workflow():
         "AMParameterProperties": {k: {} for k in ("COMMAND_STRING", "CheckedForUserDefaultShell", "inputMethod", "shell", "source")},
         "ActionBundlePath": "/System/Library/Automator/Run Shell Script.action",
         "ActionName": "Run Shell Script",
-        "ActionParameters": {"COMMAND_STRING": COMMAND, "CheckedForUserDefaultShell": True,
+        "ActionParameters": {"COMMAND_STRING": command, "CheckedForUserDefaultShell": True,
                              "inputMethod": 1, "shell": "/bin/bash", "source": ""},
         "BundleIdentifier": "com.apple.RunShellScript",
         "Class Name": "RunShellScriptAction",
@@ -75,6 +83,16 @@ def write_plist(path, data):
     path.write_bytes(plistlib.dumps(data))
 
 
+def document_types():
+    source = (ROOT / "src/format_name.rs").read_text(encoding="utf-8")
+    table = source.split("pub const EXTENSIONS:", 1)[1].split("];", 1)[0]
+    extensions = re.findall(r'"([a-z0-9]+)"', table)
+    if not {"zip", "7z", "rar"}.issubset(extensions):
+        raise ValueError("압축 파일 형식 목록을 확인해 주세요.")
+    return [{"CFBundleTypeName": "ZipLit Archive", "CFBundleTypeRole": "Viewer",
+             "LSHandlerRank": "Alternate", "CFBundleTypeExtensions": extensions + ["001", "z01", "r00"]}]
+
+
 def package():
     if sys.platform != "darwin":
         raise SystemExit("Mac에서 실행해 주세요.")
@@ -90,17 +108,19 @@ def package():
         "CFBundleIdentifier": "net.agentlit.ziplit", "CFBundleExecutable": "ziplit",
         "CFBundleName": "ZipLit", "CFBundlePackageType": "APPL",
         "CFBundleShortVersionString": version, "CFBundleVersion": version,
-        "NSHighResolutionCapable": True,
+        "NSHighResolutionCapable": True, "CFBundleDocumentTypes": document_types(),
     })
     subprocess.run(["codesign", "--force", "--sign", "-", app], check=True)
-    service = OUTPUT / "ZipLit - ZIP에 추가.workflow/Contents"
-    write_plist(service / "Info.plist", {"NSServices": [{
-        "NSMenuItem": {"default": "ZipLit - ZIP에 추가"},
-        "NSMessage": "runWorkflowAsService", "NSPortName": "Automator",
-        "NSRequiredContext": {"NSApplicationIdentifier": "com.apple.finder"},
-        "NSSendFileTypes": ["public.item"],
-    }]})
-    write_plist(service / "document.wflow", workflow())
+    for label, command in ACTIONS.items():
+        name = f"ZipLit - {label}"
+        service = OUTPUT / f"{name}.workflow/Contents"
+        write_plist(service / "Info.plist", {"NSServices": [{
+            "NSMenuItem": {"default": name},
+            "NSMessage": "runWorkflowAsService", "NSPortName": "Automator",
+            "NSRequiredContext": {"NSApplicationIdentifier": "com.apple.finder"},
+            "NSSendFileTypes": ["public.item"],
+        }]})
+        write_plist(service / "document.wflow", workflow(command))
 
 
 if __name__ == "__main__":

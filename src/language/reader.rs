@@ -99,13 +99,17 @@ pub fn resolve(code: String) -> String {
         }
         #[cfg(target_os = "macos")]
         {
-            let locale = std::env::var("LANG").unwrap_or_default();
-            match locale.split(['_', '-', '.']).next().unwrap_or("") {
-                "zh" if locale.contains("TW") || locale.contains("HK") => "zh-Hant".into(),
-                "zh" => "zh-Hans".into(),
-                lang if TEXT.contains_key(lang) => lang.into(),
-                _ => "en".into(),
+            unsafe extern "C" {
+                fn zl_language() -> i32;
             }
+            match unsafe { zl_language() } {
+                1 => "ko",
+                2 => "ja",
+                3 => "zh-Hans",
+                4 => "zh-Hant",
+                _ => "en",
+            }
+            .into()
         }
     } else {
         code

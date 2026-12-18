@@ -129,7 +129,7 @@ Add-AppxPackage -Register (Resolve-Path .\target\windows-package\layout\AppxMani
 
 ### macOS 개발용 빌드
 
-Xcode 명령줄 도구, Rust, Node.js와 Python 3이 설치된 Mac에서 `python3 scripts/package-macos.py`를 실행해요. `target/macos/ZipLit.app`을 응용 프로그램 폴더에 복사하고 한 번 실행하세요. 같은 빌드 폴더의 `ZipLit - ZIP에 추가.workflow`를 더블클릭해 빠른 동작을 설치해요. 로컬 테스트용 서명만 적용돼요.
+Xcode 명령줄 도구, Rust, Node.js와 Python 3이 설치된 Mac에서 `python3 scripts/package-macos.py`를 실행해요. `target/macos/ZipLit.app`을 응용 프로그램 폴더에 복사하고 한 번 실행하세요. 같은 빌드 폴더에서 ZIP 압축, 압축 풀기, ZIP에 추가 워크플로를 각각 더블클릭해 설치해요. Finder 빠른 동작으로 실행하면 진행창만 열리고 완료 시 닫혀요. 로컬 테스트용 서명만 적용돼요.
 
 ## 번역 기여
 

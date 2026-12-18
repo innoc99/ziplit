@@ -1,4 +1,13 @@
 fn main() {
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
+        cc::Build::new()
+            .file("src/finder/progress.m")
+            .file("src/macos.m")
+            .flag("-fobjc-arc")
+            .flag("-fblocks")
+            .compile("finder_progress");
+        println!("cargo:rustc-link-lib=framework=AppKit");
+    }
     println!("cargo:rerun-if-changed=src");
     println!("cargo:rerun-if-changed=frontend/dist");
     println!("cargo:rerun-if-changed=Cargo.lock");
